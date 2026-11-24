@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>wolf_planner_mpc</name>
+  <version>0.1.0</version>
+  <description>ROS-independent SQP MPC and centroidal model extracted from the pinned Wolf OCS2 fork.</description>
+  <maintainer email="gennaro.raiola@gmail.com">Gennaro Raiola</maintainer>
+  <license>BSD-3-Clause</license>
+  <license>BSD-2-Clause</license>
+  <license>EPL-2.0</license>
+  <license>EPL-1.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>eigen</depend>
+  <depend>boost</depend>
+  <depend>pinocchio</depend>
+  <depend>hpp-fcl</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

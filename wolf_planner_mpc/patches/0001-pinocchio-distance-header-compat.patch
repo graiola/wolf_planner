@@ -1,0 +1,14 @@
+--- a/ocs2_self_collision/src/PinocchioGeometryInterface.cpp
++++ b/ocs2_self_collision/src/PinocchioGeometryInterface.cpp
+@@ -37,7 +37,11 @@
+ #include <pinocchio/multibody/geometry.hpp>
+ #include <pinocchio/multibody/model.hpp>
+ #include <pinocchio/parsers/urdf.hpp>
++// Pinocchio 3 moved distance helpers out of algorithm/geometry.hpp.
++// Pinocchio 2 provides the same API through the header included above.
++#if __has_include(<pinocchio/collision/distance.hpp>)
+ #include <pinocchio/collision/distance.hpp>
++#endif
+ 
+ #include <urdf_parser/urdf_parser.h>
+ 
