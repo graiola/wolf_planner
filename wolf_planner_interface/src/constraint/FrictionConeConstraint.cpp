@@ -43,14 +43,10 @@ FrictionConeConstraint::FrictionConeConstraint(const LeggedReferenceManager& ref
       referenceManagerPtr_(&referenceManager),
       config_(std::move(config)),
       contactPointIndex_(contactPointIndex),
-      info_(std::move(info)) {}
-
-/******************************************************************************************************/
-/******************************************************************************************************/
-/******************************************************************************************************/
-void FrictionConeConstraint::setSurfaceNormalInWorld(const vector3_t& surfaceNormalInWorld) {
-  t_R_w.setIdentity();
-  throw std::runtime_error("[FrictionConeConstraint] setSurfaceNormalInWorld() is not implemented!");
+      info_(std::move(info)) {
+  if (contactPointIndex_ >= info_.numThreeDofContacts) {
+    throw std::out_of_range("Friction cone contact index exceeds the model contact count");
+  }
 }
 
 /******************************************************************************************************/
@@ -66,7 +62,8 @@ bool FrictionConeConstraint::isActive(scalar_t time) const {
 vector_t FrictionConeConstraint::getValue(scalar_t time, const vector_t& state, const vector_t& input,
                                           const PreComputation& preComp) const {
   const auto forcesInWorldFrame = centroidal_model::getContactForces(input, contactPointIndex_, info_);
-  const vector3_t localForce = t_R_w * forcesInWorldFrame;
+  const matrix3_t worldToTerrain = worldToTerrainRotation(preComp);
+  const vector3_t localForce = worldToTerrain * forcesInWorldFrame;
   return coneConstraint(localForce);
 }
 
@@ -77,11 +74,11 @@ VectorFunctionLinearApproximation FrictionConeConstraint::getLinearApproximation
                                                                                  const vector_t& input,
                                                                                  const PreComputation& preComp) const {
   const vector3_t forcesInWorldFrame = centroidal_model::getContactForces(input, contactPointIndex_, info_);
-  const vector3_t localForce = t_R_w * forcesInWorldFrame;
+  const matrix3_t worldToTerrain = worldToTerrainRotation(preComp);
+  const vector3_t localForce = worldToTerrain * forcesInWorldFrame;
 
-  const auto localForceDerivatives = computeLocalForceDerivatives(forcesInWorldFrame);
   const auto coneLocalDerivatives = computeConeLocalDerivatives(localForce);
-  const auto coneDerivatives = computeConeConstraintDerivatives(coneLocalDerivatives, localForceDerivatives);
+  const auto coneDerivatives = computeConeConstraintDerivatives(coneLocalDerivatives, worldToTerrain);
 
   VectorFunctionLinearApproximation linearApproximation;
   linearApproximation.f = coneConstraint(localForce);
@@ -97,11 +94,11 @@ VectorFunctionQuadraticApproximation FrictionConeConstraint::getQuadraticApproxi
                                                                                        const vector_t& input,
                                                                                        const PreComputation& preComp) const {
   const vector3_t forcesInWorldFrame = centroidal_model::getContactForces(input, contactPointIndex_, info_);
-  const vector3_t localForce = t_R_w * forcesInWorldFrame;
+  const matrix3_t worldToTerrain = worldToTerrainRotation(preComp);
+  const vector3_t localForce = worldToTerrain * forcesInWorldFrame;
 
-  const auto localForceDerivatives = computeLocalForceDerivatives(forcesInWorldFrame);
   const auto coneLocalDerivatives = computeConeLocalDerivatives(localForce);
-  const auto coneDerivatives = computeConeConstraintDerivatives(coneLocalDerivatives, localForceDerivatives);
+  const auto coneDerivatives = computeConeConstraintDerivatives(coneLocalDerivatives, worldToTerrain);
 
   VectorFunctionQuadraticApproximation quadraticApproximation;
   quadraticApproximation.f = coneConstraint(localForce);
@@ -111,16 +108,6 @@ VectorFunctionQuadraticApproximation FrictionConeConstraint::getQuadraticApproxi
   quadraticApproximation.dfduu.emplace_back(frictionConeSecondDerivativeInput(input.size(), coneDerivatives));
   quadraticApproximation.dfdux.emplace_back(matrix_t::Zero(input.size(), state.size()));
   return quadraticApproximation;
-}
-
-/******************************************************************************************************/
-/******************************************************************************************************/
-/******************************************************************************************************/
-FrictionConeConstraint::LocalForceDerivatives FrictionConeConstraint::computeLocalForceDerivatives(
-    const vector3_t& forcesInWorldFrame) const {
-  LocalForceDerivatives localForceDerivatives{};
-  localForceDerivatives.dF_du = t_R_w;
-  return localForceDerivatives;
 }
 
 /******************************************************************************************************/
@@ -165,14 +152,14 @@ vector_t FrictionConeConstraint::coneConstraint(const vector3_t& localForces) co
 /******************************************************************************************************/
 /******************************************************************************************************/
 FrictionConeConstraint::ConeDerivatives FrictionConeConstraint::computeConeConstraintDerivatives(
-    const ConeLocalDerivatives& coneLocalDerivatives, const LocalForceDerivatives& localForceDerivatives) const {
+    const ConeLocalDerivatives& coneLocalDerivatives, const matrix3_t& worldToTerrain) const {
   ConeDerivatives coneDerivatives;
   // First order derivatives
-  coneDerivatives.dCone_du.noalias() = coneLocalDerivatives.dCone_dF.transpose() * localForceDerivatives.dF_du;
+  coneDerivatives.dCone_du.noalias() = worldToTerrain.transpose() * coneLocalDerivatives.dCone_dF;
 
   // Second order derivatives
   coneDerivatives.d2Cone_du2.noalias() =
-      localForceDerivatives.dF_du.transpose() * coneLocalDerivatives.d2Cone_dF2 * localForceDerivatives.dF_du;
+      worldToTerrain.transpose() * coneLocalDerivatives.d2Cone_dF2 * worldToTerrain;
 
   return coneDerivatives;
 }
@@ -182,7 +169,7 @@ FrictionConeConstraint::ConeDerivatives FrictionConeConstraint::computeConeConst
 /******************************************************************************************************/
 matrix_t FrictionConeConstraint::frictionConeInputDerivative(size_t inputDim, const ConeDerivatives& coneDerivatives) const {
   matrix_t dhdu = matrix_t::Zero(1, inputDim);
-  dhdu.block<1, 3>(0, 3 * contactPointIndex_) = coneDerivatives.dCone_du;
+  dhdu.block<1, 3>(0, 3 * contactPointIndex_) = coneDerivatives.dCone_du.transpose();
   return dhdu;
 }
 

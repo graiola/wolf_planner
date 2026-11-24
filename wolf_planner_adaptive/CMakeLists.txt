@@ -1,107 +1,39 @@
-cmake_minimum_required(VERSION 3.10)
-project(wolf_planner_adaptive)
+cmake_minimum_required(VERSION 3.16)
+project(wolf_planner_adaptive VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(pluginlib REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(wolf_msgs REQUIRED)
+find_package(wolf_planner_interface REQUIRED)
 
-find_package(catkin REQUIRED COMPONENTS
-        roscpp
-        pluginlib
-        nav_msgs
-        wolf_msgs
-        wolf_planner_interface
-        )
-
-find_package(Boost REQUIRED COMPONENTS
-        system
-        filesystem
-        )
-
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
-
-find_package(pinocchio REQUIRED)
-find_package(hpp-fcl REQUIRED)
-find_package(ocs2_legged_robot REQUIRED)
-find_package(ocs2_legged_robot_ros REQUIRED)
-
-catkin_package(
-        INCLUDE_DIRS
-            include
-        LIBRARIES
-            ${PROJECT_NAME}
-        CATKIN_DEPENDS
-            roscpp
-            pluginlib
-            nav_msgs
-            wolf_msgs
-            wolf_planner_interface
-        DEPENDS
-            pinocchio
-            hpp-fcl
-            ocs2_legged_robot
-            ocs2_legged_robot_ros
+add_library(${PROJECT_NAME} SHARED
+  src/constraint/AdaptiveFrictionConeConstraint.cpp
+  src/synchronized_module/TerrainEstimationReceiver.cpp
+  src/synchronized_module/ContactForcesReceiver.cpp
+  src/synchronized_module/OdomReceiver.cpp
+  src/AdaptivePlanner.cpp
+  src/TerrainEstimator.cpp
+  src/ContactForcesEstimator.cpp
+  src/OdomEstimator.cpp
+  src/AdaptivePlannerReferenceManager.cpp
+  src/AdaptivePlannerRobotInterface.cpp
+  src/AdaptivePlannerPreComputation.cpp
 )
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+target_include_directories(${PROJECT_NAME} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(${PROJECT_NAME} PUBLIC wolf_planner_interface::wolf_planner_interface)
+ament_target_dependencies(${PROJECT_NAME} PUBLIC rclcpp pluginlib nav_msgs wolf_msgs wolf_planner_interface)
 
-###########
-## Build ##
-###########
+install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
+  ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+install(DIRECTORY include/ DESTINATION include)
+pluginlib_export_plugin_description_file(wolf_planner_interface ${PROJECT_NAME}_plugins.xml)
+install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)
 
-include_directories(
-        include
-        ${catkin_INCLUDE_DIRS}
-        ${EIGEN3_INCLUDE_DIRS}
-        ${pinocchio_INCLUDE_DIRS}
-        ${hpp-fcl_INCLUDE_DIRS}
-        ${ocs2_legged_robot_INCLUDE_DIRS}
-        ${ocs2_legged_robot_ros_INCLUDE_DIRS}
-)
-
-link_directories(
-        ${pinocchio_LIBRARY_DIRS}
-)
-
-add_library(${PROJECT_NAME}
-        src/constraint/FrictionConeConstraint.cpp
-        src/synchronized_module/TerrainEstimationReceiver.cpp
-        src/synchronized_module/ContactForcesReceiver.cpp
-        src/synchronized_module/OdomReceiver.cpp
-        src/AdaptivePlanner.cpp
-        src/TerrainEstimator.cpp
-        src/ContactForcesEstimator.cpp
-        src/OdomEstimator.cpp
-        src/AdaptivePlannerReferenceManager.cpp
-        src/AdaptivePlannerRobotInterface.cpp
-        src/AdaptivePlannerPreComputation.cpp
-        )
-target_link_libraries(${PROJECT_NAME}
-        ${catkin_LIBRARIES}
-        ${pinocchio_LIBRARIES}
-        ${hpp-fcl_LIBRARIES}
-        ${ocs2_legged_robot_LIBRARIES}
-        ${ocs2_legged_robot_ros_LIBRARIES}
-        )
-target_compile_options(${PROJECT_NAME} PUBLIC ${OCS2_CXX_FLAGS})
-
-#############
-## Install ##
-#############
-
-# Mark executables and/or libraries for installation
-install(TARGETS ${PROJECT_NAME}
-        ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-        LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-        RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-        )
-
-# Mark cpp header files for installation
-install(DIRECTORY include/${PROJECT_NAME}/
-        DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
-        FILES_MATCHING PATTERN "*.h"
-        )
-
-install(FILES wolf_planner_adaptive_plugins.xml
-DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
-
-install(DIRECTORY launch/
-    DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch
-    PATTERN ".svn" EXCLUDE
-  )
+ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+ament_export_dependencies(rclcpp pluginlib nav_msgs wolf_msgs wolf_planner_interface)
+ament_package()

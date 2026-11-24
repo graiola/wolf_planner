@@ -9,8 +9,6 @@
 #include <ocs2_core/Types.h>
 #include <ocs2_core/initialization/Initializer.h>
 #include <ocs2_core/penalties/Penalties.h>
-#include <ocs2_ddp/DDP_Settings.h>
-#include <ocs2_ipm/IpmSettings.h>
 #include <ocs2_legged_robot/common/ModelSettings.h>
 #include <ocs2_mpc/MPC_Settings.h>
 #include <ocs2_oc/rollout/TimeTriggeredRollout.h>
@@ -39,11 +37,9 @@ class LeggedInterface : public RobotInterface {
   const OptimalControlProblem& getOptimalControlProblem() const override { return *problemPtr_; }
 
   const ModelSettings& modelSettings() const { return modelSettings_; }
-  const ddp::Settings& ddpSettings() const { return ddpSettings_; }
   const mpc::Settings& mpcSettings() const { return mpcSettings_; }
   const rollout::Settings& rolloutSettings() const { return rolloutSettings_; }
-  const sqp::Settings& sqpSettings() { return sqpSettings_; }
-  const ipm::Settings& ipmSettings() { return ipmSettings_; }
+  const sqp::Settings& sqpSettings() const { return sqpSettings_; }
 
   const vector_t& getInitialState() const { return initialState_; }
   const RolloutBase& getRollout() const { return *rolloutPtr_; }
@@ -68,7 +64,7 @@ class LeggedInterface : public RobotInterface {
   matrix_t initializeInputCostWeight(const std::string& taskFile, const CentroidalModelInfo& info);
 
   static std::pair<scalar_t, RelaxedBarrierPenalty::Config> loadFrictionConeSettings(const std::string& taskFile, bool verbose);
-  std::unique_ptr<StateInputConstraint> getFrictionConeConstraint(size_t contactPointIndex, scalar_t frictionCoefficient);
+  virtual std::unique_ptr<StateInputConstraint> getFrictionConeConstraint(size_t contactPointIndex, scalar_t frictionCoefficient);
   std::unique_ptr<StateInputCost> getFrictionConeSoftConstraint(size_t contactPointIndex, scalar_t frictionCoefficient,
                                                                 const RelaxedBarrierPenalty::Config& barrierPenaltyConfig);
   std::unique_ptr<EndEffectorKinematics<scalar_t>> getEeKinematicsPtr(const std::vector<std::string>& footNames,
@@ -80,9 +76,7 @@ class LeggedInterface : public RobotInterface {
 
   ModelSettings modelSettings_;
   mpc::Settings mpcSettings_;
-  ddp::Settings ddpSettings_;
   sqp::Settings sqpSettings_;
-  ipm::Settings ipmSettings_;
   const bool useHardFrictionConeConstraint_;
 
   std::unique_ptr<PinocchioInterface> pinocchioInterfacePtr_;

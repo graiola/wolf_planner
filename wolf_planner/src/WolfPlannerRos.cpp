@@ -1,299 +1,305 @@
-/*
- * SPDX-License-Identifier: BSD-3-Clause
+/* SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) Gennaro Raiola
  */
-
+#include <pinocchio/fwd.hpp>
 #include "wolf_planner/WolfPlannerRos.h"
 #include "wolf_planner/MpcObservationConversions.h"
+#include "wolf_planner_interface/ContactMode.h"
+#include "wolf_planner_interface/ros2/Parameters.h"
+#include <filesystem>
+#include <set>
+#include <stdexcept>
 
-#include <thread>
-#include <chrono>
+namespace wolf_planner {
+namespace {
+void setVector(const Eigen::Vector3d& value, geometry_msgs::msg::Vector3& message) {
+  message.x = value.x(); message.y = value.y(); message.z = value.z();
+}
+void setPosition(const Eigen::Vector3d& value, geometry_msgs::msg::Point& message) {
+  message.x = value.x(); message.y = value.y(); message.z = value.z();
+}
+double elapsed(std::chrono::steady_clock::time_point since) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+}
+std::string inNamespace(const rclcpp::Node::SharedPtr& node, const std::string& name) {
+  if (!name.empty() && name.front() == '/') return name;
+  const std::string ns = node->get_namespace();
+  return (ns == "/" ? "" : ns) + "/" + name;
+}
+std::string names(const std::vector<std::string>& values) {
+  std::string text = "[";
+  for (const auto& value : values) text += (text.size() == 1 ? "" : ", ") + value;
+  return text + "]";
+}
+}  // namespace
 
-namespace wolf_planner
-{
+WolfPlannerRos::WolfPlannerRos(rclcpp::Node::SharedPtr node) : node_(std::move(node)) {}
+WolfPlannerRos::~WolfPlannerRos() {
+  if (watchdog_) watchdog_->cancel();
+  if (planner_) planner_->stopping();
+  // Plugin instances must be destroyed before their ClassLoader unloads the library.
+  planner_.reset();
+}
 
-bool WolfPlannerRos::init()
-{
-  ros::NodeHandle nodeHandle; // robotNamespace
-  std::string urdfFile;
-  std::string taskFile;
-  std::string referenceFile;
-  std::string robotModel;
-  std::string topicPrefix = "wolf_planner";
-  std::string plannerType;
-  std::vector<std::string> robotFootNames;
-  std::string robotBaseName;
-
-  nodeHandle.getParam(topicPrefix+"/robotName",   robotName_);
-  nodeHandle.getParam(topicPrefix+"/robotModel",  robotModel);
-  nodeHandle.getParam(topicPrefix+"/plannerType", plannerType);
-  nodeHandle.getParam(topicPrefix+"/urdfFile", urdfFile);
-  nodeHandle.getParam(topicPrefix+"/taskFile", taskFile);
-  nodeHandle.getParam(topicPrefix+"/referenceFile", referenceFile);
-  nodeHandle.param<bool>(topicPrefix+"/autostart", autostart_, false);
-  bool verbose = true;
-  loadData::loadCppDataType(taskFile, "wolf_planner_interface.verbose", verbose);
-
-  // Wait for the controller to start
-  ROS_INFO("[WolfPlannerRos] waiting for WoLF controller to start...");
-  while (!nodeHandle.hasParam("/"+robotName_+"/wolf_controller/robot_foot_names") && ros::ok())
-    ros::Rate(1).sleep();
-  nodeHandle.getParam("/"+robotName_+"/wolf_controller/robot_foot_names", robotFootNames);
-  if(robotFootNames.empty())
-  {
-    ROS_ERROR("[WolfPlannerRos] robot foot names is empty!");
-    return false;
+bool WolfPlannerRos::init() {
+  const auto requiredFile = [this](const std::string& name) {
+    const auto path = parameter(node_, name, std::string{});
+    if (path.empty() || !std::filesystem::is_regular_file(path)) throw std::invalid_argument(name + " must identify an existing file");
+    return path;
+  };
+  const auto taskFile = requiredFile("task_file");
+  const auto urdfFile = requiredFile("urdf_file");
+  const auto referenceFile = requiredFile("reference_file");
+  const auto plannerType = parameter(node_, "planner_type", std::string("default"));
+  if (plannerType != "default" && plannerType != "adaptive") {
+    throw std::invalid_argument("planner_type must be default or adaptive; perceptive requires a separate terrain ROS 2 migration");
   }
-  while (!nodeHandle.hasParam("/"+robotName_+"/wolf_controller/robot_base_name") && ros::ok())
-    ros::Rate(1).sleep();
-  nodeHandle.getParam("/"+robotName_+"/wolf_controller/robot_base_name", robotBaseName);
-  if(robotBaseName.empty())
-  {
-    ROS_ERROR("[WolfPlannerRos] robot base name is empty!");
-    return false;
+  const auto topicPrefix = parameter(node_, "topic_prefix", std::string("wolf_planner"));
+  controllerPrefix_ = parameter(node_, "controller_prefix", std::string("wolf_controller"));
+  if (topicPrefix.empty() || controllerPrefix_.empty()) throw std::invalid_argument("Topic prefixes must be nonempty");
+  robotName_ = node_->get_namespace();
+  if (!robotName_.empty() && robotName_.front() == '/') robotName_.erase(0, 1);
+  autostart_ = parameter(node_, "autostart", false);
+  observationTimeout_ = parameter(node_, "observation_timeout", 0.25);
+  stateTimeout_ = parameter(node_, "controller_state_timeout", 1.0);
+  startupTimeout_ = parameter(node_, "startup_timeout", 10.0);
+  autostartDelay_ = parameter(node_, "autostart_delay", 0.2);
+  for (double timeout : {observationTimeout_, stateTimeout_, startupTimeout_, autostartDelay_}) {
+    if (!std::isfinite(timeout) || timeout <= 0) throw std::invalid_argument("Timeouts and autostart_delay must be finite and positive");
   }
-
-  // Initialize the planner
-  try
-  {
-    planner_loader_ = std::make_shared<pluginlib::ClassLoader<PlannerInterface>>("wolf_planner_interface", "wolf_planner::PlannerInterface");
-    if(plannerType == "default")
-    {
-      planner_ = planner_loader_->createInstance("wolf_planner::DefaultPlanner");
-    }
-    else if (plannerType == "adaptive")
-    {
-      planner_ = planner_loader_->createInstance("wolf_planner::AdaptivePlanner");
-    }
-    else if (plannerType == "perceptive")
-    {
-      planner_ = planner_loader_->createInstance("wolf_planner::PerceptivePlanner");
-    }
-    else
-    {
-      ROS_ERROR("[WolfPlannerRos] please choose a correct planner type: [default|adaptive|perceptive]");
-      return false;
-    }
-  }
-  catch (const std::exception& e)
-  {
-    ROS_ERROR_STREAM("[WolfPlannerRos] Can not load the plugin, reason: " << e.what());
-    return false;
-  }
-
-  // Set some variables
+  plannerLoader_ = std::make_shared<pluginlib::ClassLoader<PlannerInterface>>("wolf_planner_interface", "wolf_planner::PlannerInterface");
+  planner_ = plannerLoader_->createSharedInstance(plannerType == "default" ? "wolf_planner::DefaultPlanner" : "wolf_planner::AdaptivePlanner");
   planner_->setRobotName(robotName_);
   planner_->setTopicPrefix(topicPrefix);
-  planner_->setRobotBaseName(robotBaseName);
-
-  if(!planner_->setup(nodeHandle,taskFile,urdfFile,referenceFile,verbose))
-  {
-    ROS_ERROR("[WolfPlannerRos] Error in planner setup");
-    return false;
-  }
-
+  planner_->setRobotBaseName(parameter(node_, "robot_base_name", std::string("base")));
+  planner_->setup(node_, taskFile, urdfFile, referenceFile, parameter(node_, "verbose", false));
   planner_->setupMrt();
-
-  ROS_INFO_STREAM("[WolfPlannerRos] Planner type is: "<< plannerType);
-  ROS_INFO_STREAM("[WolfPlannerRos] Robot model is: "<< robotModel);
-  ROS_INFO_STREAM("[WolfPlannerRos] Robot name is: "<< robotName_);
-  ROS_INFO_STREAM("[WolfPlannerRos] Robot base name is: "<< robotBaseName);
-  auto jointNames = planner_->getJointNames();
-  for(unsigned int i=0;i<jointNames.size();i++)
-    ROS_INFO_STREAM("[WolfPlannerRos] Loading joint["<<i<<"]: "<<jointNames[i]);
-  ROS_INFO_STREAM("[WolfPlannerRos] WoLF planner period is: "<< 1.0/planner_->getLeggedInterface()->mpcSettings().mpcDesiredFrequency_);
-
-  // Initialize the observation data structure
-  observation_.state.setZero(planner_->getLeggedInterface()->getCentroidalModelInfo().stateDim);
-  observation_.input.setZero(planner_->getLeggedInterface()->getCentroidalModelInfo().inputDim);
-  observation_.time = 0.0;
-  observation_.mode = ModeNumber::STANCE;
-
-  // Observation used by the target node
-  observationPublisher_ = nodeHandle.advertise<wolf_msgs::MpcObservation>(topicPrefix + "/mpc_observation", 1);
-
-  // MPC publishers (FIXME hardcoded, export to a config file)
-  mpcWrenchPublisher_lf_  = nodeHandle.advertise<wolf_msgs::Wrench>   ("/"+robotName_+"/wolf_controller/reference/lf_foot_wrench", 1);
-  mpcFootPublisher_lf_    = nodeHandle.advertise<wolf_msgs::Cartesian>("/"+robotName_+"/wolf_controller/reference/lf_foot",   1);
-
-  mpcWrenchPublisher_lh_  = nodeHandle.advertise<wolf_msgs::Wrench>   ("/"+robotName_+"/wolf_controller/reference/lh_foot_wrench", 1);
-  mpcFootPublisher_lh_    = nodeHandle.advertise<wolf_msgs::Cartesian>("/"+robotName_+"/wolf_controller/reference/lh_foot",   1);
-
-  mpcWrenchPublisher_rf_  = nodeHandle.advertise<wolf_msgs::Wrench>   ("/"+robotName_+"/wolf_controller/reference/rf_foot_wrench", 1);
-  mpcFootPublisher_rf_    = nodeHandle.advertise<wolf_msgs::Cartesian>("/"+robotName_+"/wolf_controller/reference/rf_foot",   1);
-
-  mpcWrenchPublisher_rh_  = nodeHandle.advertise<wolf_msgs::Wrench>   ("/"+robotName_+"/wolf_controller/reference/rh_foot_wrench", 1);
-  mpcFootPublisher_rh_    = nodeHandle.advertise<wolf_msgs::Cartesian>("/"+robotName_+"/wolf_controller/reference/rh_foot",   1);
-
-  mpcBasePublisher_       = nodeHandle.advertise<wolf_msgs::Cartesian>("/"+robotName_+"/wolf_controller/reference/waist",     1);
-
-  mpcPosturalPublisher_   = nodeHandle.advertise<wolf_msgs::Postural> ("/"+robotName_+"/wolf_controller/reference/postural",  1);
-
-  // MPC subscribers (FIXME hardcoded, export to a config file)
-  mpcObservation_         = nodeHandle.subscribe("/"+robotName_+"/wolf_controller/mpc_observation",   1, &WolfPlannerRos::observationCallback, this);
-  controllerState_        = nodeHandle.subscribe("/"+robotName_+"/wolf_controller/controller_state",  1, &WolfPlannerRos::controllerStateCallback, this);
-
+  contactNames_ = planner_->getLeggedInterface()->modelSettings().contactNames3DoF;
+  const auto tasks = parameter(node_, "foot_reference_tasks", std::vector<std::string>{"lf_foot", "lh_foot", "rf_foot", "rh_foot"});
+  if (tasks.size() != 4 || std::set<std::string>(tasks.begin(), tasks.end()).size() != 4) {
+    throw std::invalid_argument("foot_reference_tasks must contain four unique LF,LH,RF,RH task IDs");
+  }
+  const auto references = controllerPrefix_ + "/reference/";
+  for (std::size_t index = 0; index < tasks.size(); ++index) {
+    if (tasks[index].empty()) throw std::invalid_argument("Empty foot task ID");
+    forcePublishers_[index] = node_->create_publisher<wolf_msgs::msg::Wrench>(references + tasks[index] + "_wrench", 1);
+    footPublishers_[index] = node_->create_publisher<wolf_msgs::msg::Cartesian>(references + tasks[index], 1);
+  }
+  basePublisher_ = node_->create_publisher<wolf_msgs::msg::Cartesian>(references + parameter(node_, "base_reference_task", std::string("waist")), 1);
+  posturalPublisher_ = node_->create_publisher<wolf_msgs::msg::Postural>(references + "postural", 1);
+  contactPublisher_ = node_->create_publisher<wolf_msgs::msg::ContactForces>(references + "contacts", 1);
+  observationPublisher_ = node_->create_publisher<wolf_msgs::msg::MpcObservation>(topicPrefix + "/mpc_observation", 1);
+  observationSubscription_ = node_->create_subscription<wolf_msgs::msg::MpcObservation>(controllerPrefix_ + "/mpc_observation",
+      rclcpp::SensorDataQoS().keep_last(1), std::bind(&WolfPlannerRos::observationCallback, this, std::placeholders::_1));
+  controllerStateSubscription_ = node_->create_subscription<wolf_msgs::msg::ControllerState>(controllerPrefix_ + "/controller_state",
+      rclcpp::QoS(1), std::bind(&WolfPlannerRos::controllerStateCallback, this, std::placeholders::_1));
+  controlModeClient_ = node_->create_client<wolf_msgs::srv::String>(controllerPrefix_ + "/set_control_mode");
+  parameterClient_ = std::make_shared<rclcpp::AsyncParametersClient>(node_,
+      inNamespace(node_, parameter(node_, "controller_node", std::string("wolf_controller"))));
+  watchdog_ = node_->create_wall_timer(std::chrono::milliseconds(50), std::bind(&WolfPlannerRos::checkWatchdog, this));
+  RCLCPP_INFO(node_->get_logger(), "ROS 2 %s planner ready; waiting for ACTIVE controller and matching MPC name contract", plannerType.c_str());
   return true;
 }
 
-void WolfPlannerRos::updatePolicyAndPublish()
-{
+void WolfPlannerRos::controllerStateCallback(const wolf_msgs::msg::ControllerState::ConstSharedPtr& message) {
+  lastControllerState_ = std::chrono::steady_clock::now();
+  currentMode_ = message->current_mode;
+  const bool active = message->current_state == "ACTIVE";
+  if (active && !controllerRunning_) {
+    controllerActivated_ = lastControllerState_;
+    lastObservation_ = controllerActivated_;
+  }
+  if (!active && controllerRunning_) {
+    ++generation_;
+    planner_->stopping();
+    planner_->clearFailure();
+    faulted_ = false; autostartAttempted_ = false; controlModePending_ = false; policyReady_ = false;
+    contractValidated_ = false; contractPending_ = false;
+  }
+  controllerRunning_ = active;
+}
 
-  // Update the current state of the system
-  if(!planner_->updatePolicy(observation_))
-  {
-    mpcObservation_.shutdown();
-    controllerState_.shutdown();
+void WolfPlannerRos::checkControllerContract() {
+  if (contractValidated_ || contractPending_ || faulted_ || !controllerRunning_ || !parameterClient_->service_is_ready()) return;
+  contractPending_ = true;
+  const auto generation = generation_;
+  parameterClient_->get_parameters({"mpc_joint_names", "mpc_contact_names", "mpc_contract_version", "mpc_world_frame"},
+      [this, generation](std::shared_future<std::vector<rclcpp::Parameter>> future) {
+    if (generation != generation_) return;
+    contractPending_ = false;
+    try {
+      const auto parameters = future.get();
+      if (parameters.size() != 4 || parameters[2].as_int() != 2) {
+        throw std::runtime_error("Controller MPC contract version 2 is required for guarded MPC activation");
+      }
+      const auto joints = parameters[0].as_string_array();
+      const auto contacts = parameters[1].as_string_array();
+      if (joints != planner_->getJointNames()) throw std::runtime_error(
+          "Controller MPC joint order " + names(joints) + " does not match planner " + names(planner_->getJointNames()));
+      if (contacts != contactNames_) throw std::runtime_error(
+          "Controller MPC contact order " + names(contacts) + " does not match planner " + names(contactNames_));
+      if (parameters[3].as_string() != planner_->getWorldFrame()) throw std::runtime_error(
+          "Controller MPC frame '" + parameters[3].as_string() + "' does not match planning_frame '" + planner_->getWorldFrame() + "'");
+      contractValidated_ = true;
+      RCLCPP_INFO(node_->get_logger(), "Validated controller MPC joint and contact ordering");
+    } catch (const std::exception& error) {
+      fault(error.what());
+    }
+  });
+}
+
+void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation::ConstSharedPtr& message) {
+  lastObservation_ = std::chrono::steady_clock::now();
+  if (!controllerRunning_ || faulted_ || !contractValidated_) return;
+  const auto& info = planner_->getLeggedInterface()->getCentroidalModelInfo();
+  if (!mpc_observation_conversions::validMessage(*message, info.stateDim, info.inputDim)) {
+    fault("Malformed MPC observation: check dimensions, finite values and contact mode; use the matching ROS 2 controller revision");
     return;
   }
-
-  const auto& desiredContactForces = planner_->getDesiredContactForces();
-  const auto& desiredFootPositions = planner_->getDesiredFootPositions();
-  const auto& desiredFootVelocities = planner_->getDesiredFootVelocities();
-  const auto& desiredBaseQuaternion = planner_->getDesiredBaseQuaternion();
-  const auto& desiredBasePosition = planner_->getDesiredBasePosition();
-  const auto& desiredBaseLinearVelocity = planner_->getDesiredBaseLinearVelocity();
-  const auto& desiredBaseAngularVelocity = planner_->getDesiredBaseAngularVelocity();
-  const auto& desiredJointPositions = planner_->getDesiredJointPositions();
-  const auto& desiredJointVelocities = planner_->getDesiredJointVelocities();
-
-  // Pack messages
-  forceMsg_lf_.header.frame_id = forceMsg_lh_.header.frame_id = forceMsg_rf_.header.frame_id = forceMsg_rh_.header.frame_id = RBDL_CONTROL_FRAME;
-  forceMsg_lf_.wrench.force.x = desiredContactForces[0](0); // LF
-  forceMsg_lf_.wrench.force.y = desiredContactForces[0](1); // LF
-  forceMsg_lf_.wrench.force.z = desiredContactForces[0](2); // LF
-  forceMsg_lh_.wrench.force.x = desiredContactForces[1](0); // LH
-  forceMsg_lh_.wrench.force.y = desiredContactForces[1](1); // LH
-  forceMsg_lh_.wrench.force.z = desiredContactForces[1](2); // LH
-  forceMsg_rf_.wrench.force.x = desiredContactForces[2](0); // RF
-  forceMsg_rf_.wrench.force.y = desiredContactForces[2](1); // RF
-  forceMsg_rf_.wrench.force.z = desiredContactForces[2](2); // RF
-  forceMsg_rh_.wrench.force.x = desiredContactForces[3](0); // RH
-  forceMsg_rh_.wrench.force.y = desiredContactForces[3](1); // RH
-  forceMsg_rh_.wrench.force.z = desiredContactForces[3](2); // RH
-
-  footMsg_lf_.header.frame_id = footMsg_lh_.header.frame_id = footMsg_rf_.header.frame_id = footMsg_rh_.header.frame_id = RBDL_CONTROL_FRAME;
-  footMsg_lf_.pose.position.x = desiredFootPositions[0](0);
-  footMsg_lf_.pose.position.y = desiredFootPositions[0](1);
-  footMsg_lf_.pose.position.z = desiredFootPositions[0](2);
-  footMsg_lf_.twist.linear.x = desiredFootVelocities[0](0);
-  footMsg_lf_.twist.linear.y = desiredFootVelocities[0](1);
-  footMsg_lf_.twist.linear.z = desiredFootVelocities[0](2);
-  footMsg_lh_.pose.position.x = desiredFootPositions[1](0);
-  footMsg_lh_.pose.position.y = desiredFootPositions[1](1);
-  footMsg_lh_.pose.position.z = desiredFootPositions[1](2);
-  footMsg_lh_.twist.linear.x = desiredFootVelocities[1](0);
-  footMsg_lh_.twist.linear.y = desiredFootVelocities[1](1);
-  footMsg_lh_.twist.linear.z = desiredFootVelocities[1](2);
-  footMsg_rf_.pose.position.x = desiredFootPositions[2](0);
-  footMsg_rf_.pose.position.y = desiredFootPositions[2](1);
-  footMsg_rf_.pose.position.z = desiredFootPositions[2](2);
-  footMsg_rf_.twist.linear.x = desiredFootVelocities[2](0);
-  footMsg_rf_.twist.linear.y = desiredFootVelocities[2](1);
-  footMsg_rf_.twist.linear.z = desiredFootVelocities[2](2);
-  footMsg_rh_.pose.position.x = desiredFootPositions[3](0);
-  footMsg_rh_.pose.position.y = desiredFootPositions[3](1);
-  footMsg_rh_.pose.position.z = desiredFootPositions[3](2);
-  footMsg_rh_.twist.linear.x = desiredFootVelocities[3](0);
-  footMsg_rh_.twist.linear.y = desiredFootVelocities[3](1);
-  footMsg_rh_.twist.linear.z = desiredFootVelocities[3](2);
-
-  baseMsg_.header.frame_id = RBDL_CONTROL_FRAME;
-  baseMsg_.pose.position.x = desiredBasePosition(0);
-  baseMsg_.pose.position.y = desiredBasePosition(1);
-  baseMsg_.pose.position.z = desiredBasePosition(2);
-  baseMsg_.pose.orientation.w = desiredBaseQuaternion.w();
-  baseMsg_.pose.orientation.x = desiredBaseQuaternion.x();
-  baseMsg_.pose.orientation.y = desiredBaseQuaternion.y();
-  baseMsg_.pose.orientation.z = desiredBaseQuaternion.z();
-  baseMsg_.twist.linear.x =  desiredBaseLinearVelocity(0);
-  baseMsg_.twist.linear.y =  desiredBaseLinearVelocity(1);
-  baseMsg_.twist.linear.z =  desiredBaseLinearVelocity(2);
-  const auto& desiredBaseAngularVelocityRotated = desiredBaseQuaternion.toRotationMatrix() * desiredBaseAngularVelocity;
-  baseMsg_.twist.angular.z = desiredBaseAngularVelocityRotated(0);
-  baseMsg_.twist.angular.y = desiredBaseAngularVelocityRotated(1);
-  baseMsg_.twist.angular.x = desiredBaseAngularVelocityRotated(2);
-
-  for (size_t i = 0; i < planner_->getLeggedInterface()->getCentroidalModelInfo().actuatedDofNum; ++i)
-  {
-    posturalMsg_.positions.push_back(desiredJointPositions(i));
-    posturalMsg_.velocities.push_back(desiredJointVelocities(i));
-  }
-
-  // Publish the MPC output
-  mpcWrenchPublisher_lf_.publish(forceMsg_lf_);
-  mpcFootPublisher_lf_.publish(footMsg_lf_);
-  mpcWrenchPublisher_lh_.publish(forceMsg_lh_);
-  mpcFootPublisher_lh_.publish(footMsg_lh_);
-  mpcWrenchPublisher_rf_.publish(forceMsg_rf_);
-  mpcFootPublisher_rf_.publish(footMsg_rf_);
-  mpcWrenchPublisher_rh_.publish(forceMsg_rh_);
-  mpcFootPublisher_rh_.publish(footMsg_rh_);
-  mpcBasePublisher_.publish(baseMsg_);
-  mpcPosturalPublisher_.publish(posturalMsg_);
-
-  // Publish the observation. Only needed for the command interface
-  observationPublisher_.publish(mpc_observation_conversions::createMessage(observation_));
-
-  // Visualization
-  planner_->updateVisualization(observation_);
-}
-
-void WolfPlannerRos::observationCallback(const wolf_msgs::MpcObservationConstPtr& msg)
-{
-   // Create the observation from the ROS message
-   observation_.time = msg->time;
-   observation_.mode = msg->mode;
-   for (size_t i = 0; i < planner_->getLeggedInterface()->getCentroidalModelInfo().stateDim; ++i)
-     observation_.state(i) = msg->state.value[i];
-
-  // Start/Stop the planner
-  if(controllerRunning_ && !planner_->isRunning())
-  {
-    planner_->starting(observation_);
-    if(autostart_)
-      setControlMode(robotName_,"EXT",5); // Make wolf_controller ready to accept external references from the planner
-  }
-  else if (!controllerRunning_ && planner_->isRunning())
-    planner_->stopping();
-
-  // Update the current state of the system
-  if(planner_->isRunning())
-    updatePolicyAndPublish();
-  else
-  {
-    if(controllerRunning_)
-      setControlMode(robotName_,"WPG",0); // Make wolf_controller works with the walking pattern generator
-  }
-}
-
-void WolfPlannerRos::controllerStateCallback(const wolf_msgs::ControllerStateConstPtr& msg)
-{
-  if(msg->current_state == "ACTIVE")
-    controllerRunning_ = true;
-  else
-    controllerRunning_ = false;
-}
-
-void WolfPlannerRos::setControlMode(const std::string& robotName, const std::string& controlMode, const int& sleepTime)
-{
-  std::thread([robotName, controlMode, sleepTime]()
-  {
-    std::this_thread::sleep_for(std::chrono::seconds(sleepTime));
-
-    wolf_msgs::String srv;
-    srv.request.data = controlMode;
-    const std::string service_name = "/" + robotName + "/wolf_controller/set_control_mode";
-
-    if (ros::service::call(service_name, srv))
-    {
-      ROS_INFO_STREAM("[WolfPlannerRos] Set controller mode to " << controlMode);
+  auto observation = mpc_observation_conversions::readMessage(*message);
+  try {
+    if (!planner_->isRunning()) {
+      if (planner_->hasFailed()) { fault("MPC worker failed"); return; }
+      planner_->starting(observation);
+      plannerStarted_ = std::chrono::steady_clock::now();
     }
-    else
-    {
-      ROS_ERROR_STREAM("[WolfPlannerRos] Failed to set controller mode to " << controlMode << " via " << service_name);
+    const auto result = planner_->updatePolicy(observation);
+    if (result == PlannerInterface::PolicyStatus::Failed) { fault("MPC policy validation failed"); return; }
+    if (result == PlannerInterface::PolicyStatus::Waiting) return;
+    if (!referenceConsumersReady()) {
+      if (policyReady_ || currentMode_ == "EXT") { fault("A required controller reference subscriber is missing"); return; }
+      return;  // Startup watchdog bounds this wait; do not renew a partial reference stream.
     }
-  }).detach();
+    publishReferences(observation);
+    if (!policyReady_) firstPolicy_ = std::chrono::steady_clock::now();
+    policyReady_ = true;
+    if (autostart_ && !autostartAttempted_ && !controlModePending_ &&
+        elapsed(firstPolicy_) >= autostartDelay_ && elapsed(lastModeRequest_) >= 0.2) {
+      if (currentMode_ == "EXT") autostartAttempted_ = true;
+      else requestControlMode("MPC");
+    }
+    planner_->updateVisualization(observation);
+  } catch (const std::exception& error) {
+    fault(error.what());
+  }
 }
 
-} // namespace wolf_planner
+void WolfPlannerRos::publishReferences(const ocs2::SystemObservation& observation) {
+  std_msgs::msg::Header header;
+  header.stamp = node_->now();
+  header.frame_id = planner_->getWorldFrame();
+  const auto& forces = planner_->getDesiredContactForces();
+  const auto& positions = planner_->getDesiredFootPositions();
+  const auto& velocities = planner_->getDesiredFootVelocities();
+  for (std::size_t index = 0; index < 4; ++index) {
+    wolf_msgs::msg::Wrench wrench;
+    wrench.header = header;
+    setVector(forces[index], wrench.wrench.force);
+    forcePublishers_[index]->publish(wrench);
+    wolf_msgs::msg::Cartesian foot;
+    foot.header = header;
+    setPosition(positions[index], foot.pose.position);
+    foot.pose.orientation.w = 1.0;
+    setVector(velocities[index], foot.twist.linear);
+    footPublishers_[index]->publish(foot);
+  }
+  wolf_msgs::msg::Cartesian base;
+  base.header = header;
+  setPosition(planner_->getDesiredBasePosition(), base.pose.position);
+  const auto& rotation = planner_->getDesiredBaseQuaternion();
+  base.pose.orientation.x = rotation.x(); base.pose.orientation.y = rotation.y();
+  base.pose.orientation.z = rotation.z(); base.pose.orientation.w = rotation.w();
+  setVector(planner_->getDesiredBaseLinearVelocity(), base.twist.linear);
+  setVector(planner_->getDesiredBaseAngularVelocity(), base.twist.angular);
+  basePublisher_->publish(base);
+  wolf_msgs::msg::Postural postural;
+  postural.header = header;
+  postural.name = planner_->getJointNames();
+  const auto& joints = planner_->getDesiredJointPositions();
+  const auto& jointVelocities = planner_->getDesiredJointVelocities();
+  postural.positions.assign(joints.data(), joints.data() + joints.size());
+  postural.velocities.assign(jointVelocities.data(), jointVelocities.data() + jointVelocities.size());
+  posturalPublisher_->publish(postural);
+  wolf_msgs::msg::ContactForces contacts;
+  contacts.header = header;
+  contacts.name = contactNames_;
+  const auto flags = decodeContactMode(planner_->getPlannedMode());
+  contacts.des_contact.assign(flags.begin(), flags.end());
+  contacts.des_contact_forces.resize(4);
+  contacts.contact_positions.resize(4);
+  for (std::size_t index = 0; index < 4; ++index) {
+    setVector(forces[index], contacts.des_contact_forces[index].force);
+    setVector(positions[index], contacts.contact_positions[index]);
+  }
+  // All channels share a stamp. DDS topics are asynchronous; controller-side guards
+  // must check individual references before accepting the support schedule.
+  contactPublisher_->publish(contacts);
+  observationPublisher_->publish(mpc_observation_conversions::createMessage(observation));
+}
+
+bool WolfPlannerRos::referenceConsumersReady() const {
+  const auto matched = [](const auto& publisher) { return publisher->get_subscription_count() > 0; };
+  if (!matched(basePublisher_) || !matched(posturalPublisher_) || !matched(contactPublisher_)) return false;
+  for (std::size_t index = 0; index < 4; ++index) {
+    if (!matched(forcePublishers_[index]) || !matched(footPublishers_[index])) return false;
+  }
+  return true;
+}
+
+void WolfPlannerRos::checkWatchdog() {
+  if (!controllerRunning_ || faulted_) return;
+  checkControllerContract();
+  if (elapsed(lastControllerState_) > stateTimeout_) { fault("Controller state stream timed out"); return; }
+  if (!contractValidated_) {
+    if (elapsed(controllerActivated_) > startupTimeout_) fault("Timed out validating controller MPC name parameters");
+    return;
+  }
+  if (planner_->hasFailed()) { fault("MPC worker failed"); return; }
+  if (elapsed(lastObservation_) > observationTimeout_) { fault("Controller observation stream timed out"); return; }
+  if (planner_->isRunning() && !policyReady_ && elapsed(plannerStarted_) > startupTimeout_) {
+    fault("Timed out waiting for the initial MPC policy and all reference subscribers");
+    return;
+  }
+  if (autostart_ && policyReady_ && !autostartAttempted_ && elapsed(firstPolicy_) > startupTimeout_) {
+    fault("Timed out waiting for the controller to accept EXT with a complete reference stream");
+  }
+}
+
+void WolfPlannerRos::requestControlMode(const std::string& mode) {
+  lastModeRequest_ = std::chrono::steady_clock::now();
+  if (!controlModeClient_->service_is_ready()) {
+    RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+        "Controller mode service unavailable; could not request %s", mode.c_str());
+    return;
+  }
+  if (mode == "MPC") controlModePending_ = true;
+  auto request = std::make_shared<wolf_msgs::srv::String::Request>();
+  request->data = mode;
+  const auto generation = generation_;
+  controlModeClient_->async_send_request(request,
+      [this, mode, generation](rclcpp::Client<wolf_msgs::srv::String>::SharedFuture future) {
+    if (generation != generation_) return;
+    if (mode == "MPC") controlModePending_ = false;
+    try {
+      if (future.get()->success) {
+        if (mode == "MPC") autostartAttempted_ = true;
+      } else {
+        RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+            "Controller has not accepted mode %s; startup retries are bounded by startup_timeout", mode.c_str());
+      }
+    } catch (const std::exception& error) {
+      RCLCPP_ERROR(node_->get_logger(), "Controller mode request failed: %s", error.what());
+    }
+  });
+}
+
+void WolfPlannerRos::fault(const std::string& reason) {
+  if (faulted_) return;
+  faulted_ = true;
+  ++generation_;  // Ignore completion callbacks from a preceding EXT request.
+  policyReady_ = false;
+  planner_->stopping();
+  requestControlMode("WPG");
+  RCLCPP_ERROR(node_->get_logger(), "%s. Planner latched stopped until the controller leaves ACTIVE.", reason.c_str());
+}
+}  // namespace wolf_planner

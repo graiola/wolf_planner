@@ -1,46 +1,39 @@
-/*
- * SPDX-License-Identifier: BSD-3-Clause
+/* SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) Gennaro Raiola
  */
-
 #pragma once
 
+#include <chrono>
 #include <mutex>
-
-#include <ros/ros.h>
-
+#include <rclcpp/rclcpp.hpp>
+#include <wolf_msgs/msg/terrain_estimation.hpp>
 #include <ocs2_core/Types.h>
 #include <ocs2_oc/synchronized_module/SolverSynchronizedModule.h>
-
-#include <wolf_msgs/TerrainEstimation.h>
-
 #include "wolf_planner_adaptive/TerrainEstimator.h"
 
 namespace wolf_planner {
 using namespace ocs2;
 using namespace legged_robot;
 
-class TerrainEstimationReceiver : public SolverSynchronizedModule {
+class TerrainEstimationReceiver final : public SolverSynchronizedModule {
  public:
-  TerrainEstimationReceiver(ros::NodeHandle nodeHandle, std::shared_ptr<TerrainEstimator> TerrainEstimatorPtr, const std::string& robotName);
+  TerrainEstimationReceiver(const rclcpp::Node::SharedPtr& node,
+      std::shared_ptr<TerrainEstimator> estimator, const std::string& robotName,
+      const std::string& worldFrame = "world");
 
   void preSolverRun(scalar_t initTime, scalar_t finalTime, const vector_t& currentState,
-                    const ReferenceManagerInterface& referenceManager) override;
-
-  void postSolverRun(const PrimalSolution& primalSolution) override{};
+      const ReferenceManagerInterface& referenceManager) override;
+  void postSolverRun(const PrimalSolution&) override {}
 
  private:
-  void terrainEstimationCallback(const wolf_msgs::TerrainEstimation::ConstPtr& msg);
-
+  void terrainEstimationCallback(const wolf_msgs::msg::TerrainEstimation::ConstSharedPtr msg);
+  rclcpp::Node::SharedPtr node_;
   std::shared_ptr<TerrainEstimator> ptr_;
-
-  ros::Subscriber subscriber_;
-
-  std::mutex mtx_;
-  std::atomic_bool updated_;
-
-  Eigen::Vector3d terrainNormal_;
-  Eigen::Vector3d terrainCenter_;
+  rclcpp::Subscription<wolf_msgs::msg::TerrainEstimation>::SharedPtr subscriber_;
+  std::string worldFrame_;
+  std::mutex mutex_;
+  vector3_t terrainNormal_{vector3_t::UnitZ()};
+  vector3_t terrainCenter_{vector3_t::Zero()};
+  bool updated_{false};
 };
-
 }  // namespace wolf_planner

@@ -28,6 +28,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ******************************************************************************/
 
 #include "wolf_planner_interface/LeggedReferenceManager.h"
+#include "wolf_planner_interface/ContactMode.h"
 
 #include <ocs2_centroidal_model/AccessHelperFunctions.h>
 
@@ -58,7 +59,7 @@ void LeggedReferenceManager::setModeSchedule(const ModeSchedule& modeSchedule) {
 /******************************************************************************************************/
 /******************************************************************************************************/
 contact_flag_t LeggedReferenceManager::getContactFlags(scalar_t time) const {
-  return modeNumber2StanceLeg(this->getModeSchedule().modeAtTime(time));
+  return wolf_planner::decodeContactMode(this->getModeSchedule().modeAtTime(time));
 }
 
 /******************************************************************************************************/

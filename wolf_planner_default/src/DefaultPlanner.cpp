@@ -1,78 +1,21 @@
-/*
- * SPDX-License-Identifier: BSD-3-Clause
+/* SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) Gennaro Raiola
  */
-
-#include <pinocchio/fwd.hpp>  // forward declarations must be included first.
-#include <pinocchio/algorithm/frames.hpp>
-#include <pinocchio/algorithm/kinematics.hpp>
-
-#include <ocs2_legged_robot_ros/gait/GaitReceiver.h>
-#include <ocs2_ros_interfaces/synchronized_module/RosReferenceManager.h>
-#include <ocs2_core/thread_support/ExecuteAndSleep.h>
-#include <ocs2_core/thread_support/SetThreadPriority.h>
+#include <pinocchio/fwd.hpp>
+#include <pluginlib/class_list_macros.hpp>
 #include <ocs2_sqp/SqpMpc.h>
-
 #include "wolf_planner_default/DefaultPlanner.h"
+#include "wolf_planner_interface/ros2/Parameters.h"
 
-#include <ocs2_sqp/SqpMpc.h>
-
-namespace wolf_planner
-{
-
-DefaultPlanner::~DefaultPlanner()
-{
-
-}
-
-void DefaultPlanner::setupLeggedInterface(const std::string &taskFile, const std::string &urdfFile, const std::string &referenceFile, bool verbose)
-{
-  // Legged interface
-  leggedInterface_ = std::make_shared<LeggedInterface>(taskFile, urdfFile, referenceFile, verbose);
-
-  // Optimal control problem
+namespace wolf_planner {
+void DefaultPlanner::setupLeggedInterface(const std::string& taskFile, const std::string& urdfFile,
+    const std::string& referenceFile, bool verbose) {
+  // Preserve the shipped soft-constraint tuning while separating it from verbosity.
+  const bool hardFriction = parameter(nodeHandle_, "hard_friction_constraint", false);
+  leggedInterface_ = std::make_shared<LeggedInterface>(taskFile, urdfFile, referenceFile, hardFriction);
   leggedInterface_->setupOptimalControlProblem(taskFile, urdfFile, referenceFile, verbose);
-
-  // MPC
-  mpc_ = std::make_shared<SqpMpc>(leggedInterface_->mpcSettings(), leggedInterface_->sqpSettings(),
-                                  leggedInterface_->getOptimalControlProblem(), leggedInterface_->getInitializer());
-
+  mpc_ = std::make_shared<ocs2::SqpMpc>(leggedInterface_->mpcSettings(), leggedInterface_->sqpSettings(),
+      leggedInterface_->getOptimalControlProblem(), leggedInterface_->getInitializer());
 }
-
-void DefaultPlanner::setupSynchronizedModules()
-{
-
-  auto gaitReceiver = std::make_shared<GaitReceiver>(nodeHandle_, leggedInterface_->getLeggedReferenceManagerPtr()->getGaitSchedule(), topicPrefix_);
-
-  // ROS ReferenceManager
-  auto rosReferenceManager = std::make_shared<RosReferenceManager>(topicPrefix_, leggedInterface_->getReferenceManagerPtr());
-
-  rosReferenceManager->subscribe(nodeHandle_);
-  mpc_->getSolverPtr()->addSynchronizedModule(gaitReceiver);
-  mpc_->getSolverPtr()->setReferenceManager(rosReferenceManager);
-}
-
-void DefaultPlanner::setupVisualization()
-{
-  ros::NodeHandle visualizationNodeHandle(topicPrefix_);
-  robotVisualizer_ = std::make_shared<LeggedRobotVisualizer>(leggedInterface_->getPinocchioInterface(),
-                                                      leggedInterface_->getCentroidalModelInfo(), *eeKinematics_, visualizationNodeHandle, topicPrefix_);
-
-  robotVisualizer_->frameId_ =  topicPrefix_+"/"+WORLD_FRAME_NAME;
-  robotVisualizer_->baseName_ = robotBaseName_;
-
-  // Self collision visualizer
-  selfCollisionVisualization_ = std::make_shared<LeggedSelfCollisionVisualization>(leggedInterface_->getPinocchioInterface(),
-                                                                                   leggedInterface_->getGeometryInterface(), *pinocchioMapping_, visualizationNodeHandle, topicPrefix_);
-}
-
-void DefaultPlanner::updateVisualization(const SystemObservation &observation)
-{
-  // Visualization
-  if(robotVisualizer_ != nullptr)
-    robotVisualizer_->update(observation, mpcMrtInterface_->getPolicy(), mpcMrtInterface_->getCommand());
-  if(selfCollisionVisualization_ != nullptr)
-    selfCollisionVisualization_->update(observation);
-}
-
-} // namespace wolf_planner
+}  // namespace wolf_planner
+PLUGINLIB_EXPORT_CLASS(wolf_planner::DefaultPlanner, wolf_planner::PlannerInterface)

@@ -1,0 +1,250 @@
+# ROS 2 MPC migration and integration
+
+This migration keeps the numerical solver in `wolf_planner`, ports the active
+default/adaptive runtime to ROS 2, and adds the matching controller/WBID contract.
+Use the coordinated repository versions in
+[planner.repos](../manifests/planner.repos). A planner-only checkout against an
+older controller is deliberately rejected by the contract handshake.
+
+## Source layout
+
+Importing the manifest with `vcs import src` places these sibling repositories
+under `src/planner/`:
+
+| Repository | Role in this workspace |
+| --- | --- |
+| `wolf_planner` | All five active planner packages, including the numerical backend |
+| `wolf_controller` | ROS 2 observation publisher, mode service and MPC stream guard |
+| `wolf_controller_core` | Planned support contacts, force-frame correction and control-state response |
+| `wolf_wbid` | Named postural, Cartesian and wrench reference consumption |
+| `wolf_controller_utils` | Existing controller support dependency |
+| `wolf_msgs` | Existing ROS 2 message/service definitions; no separate OCS2 messages |
+| `wolf_estimation` | Existing controller estimation dependency |
+| `wolf-setup` | Optional Humble/Jazzy planner build lists and helper |
+
+For an existing workspace, move or reuse its current checkouts and select the
+coordinated revisions. Do not import a second copy beside Wolf packages already
+managed under Tactix's `source/nav2`. No change to that external managed layout
+is assumed by this manifest. Other normal Wolf model, estimation, solver and
+hardware dependencies still need to be available in the workspace or underlay.
+
+## Build and dependency policy
+
+The active packages use ament, C++17, imported CMake targets, ROS 2 pluginlib and
+Python launch files. OCS2's catkin wrappers and ROS 1 transport are not built.
+`wolf_planner_perceptive/COLCON_IGNORE` keeps the unported experiment out of
+colcon discovery.
+
+For a clean ROS 2 workspace, follow the root README's import/build commands.
+Use `-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the pinned HPIPM/BLASFEO pair,
+or supply installed libraries through `CMAKE_PREFIX_PATH`. The default does not
+perform an implicit network download. This migration does not switch WBID's
+existing optimization backend.
+
+The tested numerical dependency generation is Pinocchio 2.7.0/HPP-FCL 2.4.4.
+ROS distribution selection alone does not select a proven numerical dependency
+set. The setup lists support Humble and Jazzy as workspace selections; consult
+[VALIDATION.md](VALIDATION.md) for which combinations were actually built.
+
+The first use of a robot model may compile generated derivative libraries.
+`model_settings.modelFolderCppAd` in `task.info` selects the cache. Separate
+caches by robot, model/configuration revision, compiler and machine architecture.
+Regenerate after changing the model or relevant derivative terms. The retained
+generator uses its upstream native-CPU/fast-math compiler defaults; copying a
+cache between unlike machines is not a validated deployment procedure.
+
+## Launch and configuration
+
+The main launch file starts the planner and optionally RViz 2. It expects the
+robot's usual controller/simulator bringup to be running separately.
+
+```sh
+ros2 launch wolf_planner launch_planner.launch.py \
+  robot_name:=spot robot_model:=spot planner_type:=default \
+  use_sim_time:=true autostart:=false
+```
+
+Use `planner_type:=adaptive` for plane/reflex adaptation. Per-plugin wrapper
+launch files are also provided. The main launch accepts `urdf_file`,
+`task_file`, `reference_file`, `gait_file`, `params_file`, `planning_frame`,
+`controller_prefix`, `controller_node`, `hard_friction_constraint`, `visualize`
+and `rviz`. An additional parameter file is applied last, allowing deployment
+configuration to override defaults deliberately.
+
+The bundled models are examples of the required reduced model. At startup the
+planner checks four point contacts, twelve actuated joints, unique contact names
+and exact agreement between task joint order and the reduced Pinocchio model.
+Use matching generated URDF/configuration and explicit names for a modified
+robot. The message contract does not support arbitrary extra actuators merely
+by resizing an array; the controller can retain arm references separately.
+
+### Principal runtime parameters
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `planning_frame` | `world` | Actual common inertial frame, without a leading slash |
+| `controller_prefix` | `wolf_controller` | Relative controller topic/service prefix |
+| `controller_node` | `wolf_controller` | Node exposing the MPC contract parameters |
+| `topic_prefix` | `wolf_planner` | Relative planner command/diagnostic prefix |
+| `contact_order` | `[LF, LH, RF, RH]` | Required physical role order of task contacts |
+| `foot_reference_tasks` | `[lf_foot, lh_foot, rf_foot, rh_foot]` | WBID task IDs in that role order |
+| `base_reference_task` | `waist` | WBID base Cartesian task ID |
+| `hard_friction_constraint` | `false` | Preserves the previously shipped soft-friction configuration; `true` explicitly selects hard inequalities |
+| `autostart` | `false` | Request guarded MPC mode after readiness |
+| `autostart_delay` | `0.2 s` | Minimum interval after the first usable reference stream |
+| `startup_timeout` | `10.0 s` | Bounds contract, initial-policy/subscriber and mode-acceptance waits |
+| `observation_timeout` | `0.25 s` | Maximum steady receipt age of controller observations |
+| `controller_state_timeout` | `1.0 s` | Maximum steady receipt age of controller-state messages |
+| `command_timeout` | `0.5 s` | Converts an expired nonzero twist command to a zero-velocity target |
+| `sensor_timeout` | `0.5 s` | Adaptive contact/odometry freshness interval |
+| `visualize` / `visualization_frequency` | `true` / `10 Hz` | Predicted path and contact/force markers |
+| `visualize_collisions` | `false` | Optional self-collision markers |
+| `set_thread_priority` | `false` | Explicit opt-in to the planner worker's priority request |
+
+QP/SQP worker settings remain in the task file. The ROS parameter for planner
+thread priority does not replace every numerical worker setting.
+
+## ROS contract
+
+All names below are relative to the robot namespace; for `robot_name:=spot`,
+prepend `/spot/`. Prefix/task parameters can change the corresponding names.
+
+| Direction | Topic / service | Type and meaning |
+| --- | --- | --- |
+| Controller → planner | `wolf_controller/mpc_observation` | `wolf_msgs/msg/MpcObservation`, 24-state/24-input observation |
+| Controller → planner | `wolf_controller/controller_state` | `wolf_msgs/msg/ControllerState`, ACTIVE state and mode telemetry |
+| User/navigation → planner | `wolf_planner/twist` | `geometry_msgs/msg/Twist`, body-axis linear velocity in m/s and yaw rate in rad/s |
+| User/navigation → planner | `wolf_planner/goal` | `geometry_msgs/msg/PoseStamped`, planar position/yaw goal with a valid frame |
+| User/navigation → planner | `wolf_planner/gait` | `std_msgs/msg/String`, validated preset name |
+| Planner → user | `wolf_planner/available_gaits` | Transient-local `std_msgs/msg/String`, accepted gait list |
+| Planner → controller | `wolf_controller/reference/<foot>` | Four `wolf_msgs/msg/Cartesian` foot position/velocity references |
+| Planner → controller | `wolf_controller/reference/<foot>_wrench` | Four `wolf_msgs/msg/Wrench` world-force references |
+| Planner → controller | `wolf_controller/reference/waist` | `wolf_msgs/msg/Cartesian`, base pose and world twist |
+| Planner → controller | `wolf_controller/reference/postural` | `wolf_msgs/msg/Postural`, named actuated-joint positions/velocities |
+| Planner → controller | `wolf_controller/reference/contacts` | `wolf_msgs/msg/ContactForces`, named planned stance flags |
+| Planner → controller | `wolf_controller/set_control_mode` | `wolf_msgs/srv/String`, guarded `MPC` action or `WPG` request |
+
+The planner additionally republishes its relative-time observation on
+`wolf_planner/mpc_observation` for inspection. The complete state/input mapping
+is in [MPC_AUDIT.md](MPC_AUDIT.md).
+
+Twist commands are clamped to the configured displacement/rotation limits;
+there is no second joystick-style scaling. Goals are transformed through TF2
+into the planning frame, then interpreted as XY/yaw targets at nominal height.
+The adaptive planner aligns those targets to its current plane. Malformed gait
+presets are excluded with a diagnostic instead of reaching upstream assertions.
+The ROS 1 virtual-keyboard/RTGUI and twist-mux launch wiring were removed; clients
+can publish these explicit ROS 2 command topics.
+
+### Frames and identity
+
+Before planning output is accepted, the planner reads these controller
+parameters: `mpc_contract_version` (must be 2), `mpc_joint_names`,
+`mpc_contact_names`, and `mpc_world_frame`. The joint/contact lists must match
+the task model exactly and the controller frame must equal `planning_frame`.
+No frame is silently relabeled to `odom` or a robot-name-prefixed frame.
+
+Cartesian and wrench MPC references use explicit `world` frames. Postural
+references use names and include all twelve MPC leg joints. Planned contacts
+use each expected foot name exactly once; duplicates, missing names and
+unknown names do not update the contact command. The controller's contact
+telemetry now also labels its world positions and forces consistently.
+
+Four wrenches, four feet, the base and postural reference form ten WBID channels;
+the planned-contact command is the eleventh required stream. References share
+a ROS timestamp, but independent DDS topics are not an atomic policy snapshot.
+Per-channel receipt-age and validity guards detect missing/stale accepted data.
+These timestamps describe validated callbacks, not proof that the control thread
+has consumed every task sample: a failed real-time buffer try-lock can retain an
+earlier reference for that update. The guards also do not guarantee that every
+control update consumes one common message generation. An atomic aggregate
+message and explicit consumption deadlines would be a separate transport change.
+
+### Adaptive sensor policy
+
+The adaptive defaults are `wolf_controller/terrain_estimation`,
+`wolf_controller/contact_forces`, and `odometry/robot`, with override parameters
+`terrain_topic`, `contact_forces_topic`, and `odometry_topic`.
+Callbacks only validate and buffer samples. The solver thread applies them
+before building references, then uses the same snapshot throughout the solve.
+
+Terrain samples require a finite center and an upward, nondegenerate normal in
+the planning frame. Startup uses a level plane through the origin. The most
+recent valid plane is held without a freshness deadline; this is an explicit
+static-plane assumption. Contact samples require coherent arrays and a complete
+named foot set. When they expire, zero forces/false contact flags prevent stale
+measurements from triggering more obstacle reflexes.
+
+Odometry is used only with the actual planning parent frame and a valid child
+frame/orientation. Child-axis twists are rotated into world axes. A typical
+`odom`-frame publisher is not implicitly treated as `world`; missing, stale or
+incompatible odometry falls back to the measured centroidal COM velocity for
+reflex direction.
+
+## Startup, faults and restart
+
+1. Start the controller normally and use its existing procedure to reach ACTIVE.
+   The planner does not perform the stand-up/activation action.
+2. The planner validates the controller contract, establishes a single relative
+   observation-time epoch and starts its joined MPC worker.
+3. It waits for a usable policy and subscribers on the complete reference set.
+   Initialization and service waits have configured deadlines.
+4. Request `data: MPC` on `set_control_mode`, or enable `autostart`. The controller
+   accepts this action only with ACTIVE state, a valid observation mapping, fresh
+   contacts acknowledged by the control thread, and all ten fresh validated
+   WBID channels. Its underlying mode and
+   telemetry remain `EXT`.
+5. Normal mode changes retain the controller's existing support-phase behavior.
+   If a pending EXT request outlives its reference stream, it is canceled before
+   an EXT control update can use the expired data.
+
+Malformed observations, backwards observation time, invalid/expired policies,
+lost required subscribers, worker errors and timeouts stop reference publication
+and latch a planner fault. The planner requests WPG asynchronously. If an
+adopted MPC stream expires during EXT, the controller calls its existing
+`emergencyStop()` on the control thread: ANOMALY zeros desired joint velocities
+and performs the existing stand-down impedance response before IDLE. A normal
+WPG request alone cannot guarantee an immediate transition during swing.
+
+The controller's `mpc_contact_reference_timeout` (default 0.25 seconds) guards
+both planned contacts and the adopted WBID channels. Receipt age uses a steady
+clock. Invalid messages cannot renew freshness, and reset generations prevent
+an old in-flight callback from restoring readiness. Fresh messages alone do not
+restart a faulted planner; the controller must leave ACTIVE before a new session.
+Legacy EXT clients that never adopt the new contact stream preserve their prior
+behavior. Once MPC contacts are adopted, ordinary EXT and mode-toggle entry use
+the same freshness checks.
+
+`use_sim_time` affects ROS timestamps. The receipt watchdogs intentionally use
+wall/steady time, so pausing a simulation long enough expires the stream. The
+observation time still follows accumulated controller update periods. Validate
+pause, clock reset and restart behavior explicitly in the simulator.
+
+## Completion and deployment checks
+
+The source migration includes the embedded backend, five active ament packages,
+default/adaptive plugins, launch/configuration/visualization, named controller
+contract, postural/support integration, coordinated manifest and regression
+tests. See [VALIDATION.md](VALIDATION.md) for the completed build/runtime checks.
+
+Before merging into a robot deployment branch, run these checks on the intended
+ROS distribution, dependency versions and robot configuration:
+
+- Build the complete controller/planner workspace with the actual robot's
+  existing dependencies, then run its package and numerical tests.
+- In simulation, verify standing and both trot diagonals: planned contacts,
+  measured contacts, swing-foot force, stance constraints and joint-name mapping
+  must agree at each transition. Preserve unrelated arm references if present.
+- Exercise controller pause/restart, ROS clock reset, planner restart, and loss
+  of each reference producer. Drop a channel during swing and verify the actual
+  ANOMALY/stand-down transition, with no stale support constraint accepted.
+- Check goal transforms, namespace overrides, nonzero yaw, translated/sloped
+  terrain, stale adaptive sensors and terrain-estimator startup. Validate the
+  hold-last-plane assumption for the deployment environment.
+- Measure cold code generation, warm solve latency distribution, missed updates,
+  CPU/worker scheduling and controller deadline margin on the target computer.
+  Portable BLASFEO is the default; architecture-specific tuning requires new
+  numerical and timing checks.
+
+Perceptive terrain planning, arbitrary contact topology, a newer Pinocchio/Coal
+generation and atomic cross-topic policy transport remain separate changes.

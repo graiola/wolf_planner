@@ -19,11 +19,13 @@ class AdaptivePlannerRobotInterface : public LeggedInterface {
   ~AdaptivePlannerRobotInterface() override = default;
 
  protected:
+  std::unique_ptr<StateInputConstraint> getFrictionConeConstraint(
+      size_t contactPointIndex, scalar_t frictionCoefficient) override;
 
-  virtual void setupReferenceManager(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
-                                     bool verbose);
-  virtual void setupPreComputation(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
-                                   bool verbose);
+  void setupReferenceManager(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
+                                     bool verbose) override;
+  void setupPreComputation(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
+                                   bool verbose) override;
 };
 
 }  // namespace wolf_planner

@@ -1,0 +1,23 @@
+/**:
+  ros__parameters:
+    topic_prefix: wolf_planner
+    controller_prefix: wolf_controller
+    controller_node: wolf_controller
+    planning_frame: world
+    # Task model contactNames3DoF and controller mpc_contact_names must match this role order.
+    contact_order: [LF, LH, RF, RH]
+    foot_reference_tasks: [lf_foot, lh_foot, rf_foot, rh_foot]
+    base_reference_task: waist
+    hard_friction_constraint: false
+    autostart: false
+    autostart_delay: 0.2
+    observation_timeout: 0.25
+    controller_state_timeout: 1.0
+    startup_timeout: 10.0
+    command_timeout: 0.5
+    sensor_timeout: 0.5
+    visualize: true
+    visualize_collisions: false
+    visualization_frequency: 10.0
+    verbose: false
+    set_thread_priority: false

@@ -1,89 +1,70 @@
-/*
- * SPDX-License-Identifier: BSD-3-Clause
+/* SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) Gennaro Raiola
  */
-
 #pragma once
+#include <array>
+#include <chrono>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp/parameter_client.hpp>
+#include <pluginlib/class_loader.hpp>
+#include <wolf_msgs/msg/cartesian.hpp>
+#include <wolf_msgs/msg/contact_forces.hpp>
+#include <wolf_msgs/msg/controller_state.hpp>
+#include <wolf_msgs/msg/mpc_observation.hpp>
+#include <wolf_msgs/msg/postural.hpp>
+#include <wolf_msgs/msg/wrench.hpp>
+#include <wolf_msgs/srv/string.hpp>
+#include "wolf_planner_interface/PlannerInterface.h"
 
-// WoLF msgs
-#include <wolf_msgs/Wrench.h>
-#include <wolf_msgs/Cartesian.h>
-#include <wolf_msgs/Postural.h>
-#include <wolf_msgs/ControllerState.h>
-#include <wolf_msgs/MpcObservation.h>
-#include <wolf_msgs/TerrainEstimation.h>
-#include <wolf_msgs/String.h>
-
-// ROS
-#include <ros/ros.h>
-#include <pluginlib/class_loader.h>
-
-// WoLF planner interface
-#include <wolf_planner_interface/PlannerInterface.h>
-
-namespace wolf_planner
-{
-
-using namespace ocs2;
-
-class WolfPlannerRos
-{
-
+namespace wolf_planner {
+/** Run on a single-threaded executor: callbacks serialize observation, state and watchdog changes. */
+class WolfPlannerRos {
  public:
-
-  WolfPlannerRos() = default;
+  explicit WolfPlannerRos(rclcpp::Node::SharedPtr node);
+  ~WolfPlannerRos();
   bool init();
-
- protected:
-
-  void updatePolicyAndPublish();
-
-  // WoLF msgs
-  wolf_msgs::Wrench forceMsg_lf_, forceMsg_lh_, forceMsg_rf_, forceMsg_rh_;
-  wolf_msgs::Cartesian footMsg_lf_, footMsg_lh_, footMsg_rf_, footMsg_rh_;
-  wolf_msgs::Cartesian baseMsg_;
-  wolf_msgs::Postural posturalMsg_;
-
-  // Interface
-  std::shared_ptr<pluginlib::ClassLoader<PlannerInterface> > planner_loader_;
-  boost::shared_ptr<PlannerInterface> planner_;
-
-  // Observation publisher
-  ros::Publisher observationPublisher_;
-
-  // MPC Output
-  ros::Publisher mpcWrenchPublisher_lf_;
-  ros::Publisher mpcFootPublisher_lf_;
-  ros::Publisher mpcWrenchPublisher_lh_;
-  ros::Publisher mpcFootPublisher_lh_;
-  ros::Publisher mpcWrenchPublisher_rf_;
-  ros::Publisher mpcFootPublisher_rf_;
-  ros::Publisher mpcWrenchPublisher_rh_;
-  ros::Publisher mpcFootPublisher_rh_;
-  ros::Publisher mpcBasePublisher_;
-  ros::Publisher mpcPosturalPublisher_;
-
-  // System Observation
-  SystemObservation observation_;
-
-  // Observation Input
-  ros::Subscriber mpcObservation_;
-  void observationCallback(const wolf_msgs::MpcObservationConstPtr& msg);
-
-  // Controller state
-  ros::Subscriber controllerState_;
-  void controllerStateCallback(const wolf_msgs::ControllerStateConstPtr& msg);
-
-  std::atomic_bool controllerRunning_{false};
-
  private:
-
-  void setControlMode(const std::string& robotName, const std::string& controlMode, const int& sleepTime);
-
-  bool autostart_;
-
+  void observationCallback(const wolf_msgs::msg::MpcObservation::ConstSharedPtr& message);
+  void controllerStateCallback(const wolf_msgs::msg::ControllerState::ConstSharedPtr& message);
+  void publishReferences(const ocs2::SystemObservation& observation);
+  bool referenceConsumersReady() const;
+  void checkWatchdog();
+  void checkControllerContract();
+  void requestControlMode(const std::string& mode);
+  void fault(const std::string& reason);
+  rclcpp::Node::SharedPtr node_;
+  std::shared_ptr<pluginlib::ClassLoader<PlannerInterface>> plannerLoader_;
+  std::shared_ptr<PlannerInterface> planner_;
+  rclcpp::Publisher<wolf_msgs::msg::MpcObservation>::SharedPtr observationPublisher_;
+  std::array<rclcpp::Publisher<wolf_msgs::msg::Wrench>::SharedPtr, 4> forcePublishers_;
+  std::array<rclcpp::Publisher<wolf_msgs::msg::Cartesian>::SharedPtr, 4> footPublishers_;
+  rclcpp::Publisher<wolf_msgs::msg::Cartesian>::SharedPtr basePublisher_;
+  rclcpp::Publisher<wolf_msgs::msg::Postural>::SharedPtr posturalPublisher_;
+  rclcpp::Publisher<wolf_msgs::msg::ContactForces>::SharedPtr contactPublisher_;
+  rclcpp::Subscription<wolf_msgs::msg::MpcObservation>::SharedPtr observationSubscription_;
+  rclcpp::Subscription<wolf_msgs::msg::ControllerState>::SharedPtr controllerStateSubscription_;
+  rclcpp::Client<wolf_msgs::srv::String>::SharedPtr controlModeClient_;
+  std::shared_ptr<rclcpp::AsyncParametersClient> parameterClient_;
+  rclcpp::TimerBase::SharedPtr watchdog_;
+  std::vector<std::string> contactNames_;
   std::string robotName_;
-
+  std::string controllerPrefix_;
+  bool controllerRunning_ = false;
+  bool faulted_ = false;
+  bool autostart_ = false;
+  bool autostartAttempted_ = false;
+  bool controlModePending_ = false;
+  bool policyReady_ = false;
+  bool contractValidated_ = false;
+  bool contractPending_ = false;
+  std::size_t generation_ = 0;
+  double observationTimeout_ = 0.25;
+  double stateTimeout_ = 1.0;
+  double startupTimeout_ = 10.0;
+  double autostartDelay_ = 0.2;
+  std::string currentMode_;
+  std::chrono::steady_clock::time_point lastObservation_{}, lastControllerState_{};
+  std::chrono::steady_clock::time_point plannerStarted_{}, controllerActivated_{}, firstPolicy_{};
+  std::chrono::steady_clock::time_point lastModeRequest_{};
 };
-
-} // namespace wolf_planner
+}  // namespace wolf_planner

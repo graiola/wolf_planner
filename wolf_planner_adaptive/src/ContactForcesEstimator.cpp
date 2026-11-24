@@ -13,8 +13,8 @@ namespace legged_robot {
 
 ContactForcesEstimator::ContactForcesEstimator()
 {
-  contactForces_.resize(4);
-  contactStates_.resize(4);
+  contactForces_.assign(4, vector3_t::Zero());
+  contactStates_.assign(4, false);
   contactNames_.resize(4);
 }
 

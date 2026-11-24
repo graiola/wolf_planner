@@ -27,6 +27,9 @@ class TerrainEstimator {
 
   scalar_t getTerrainHeightAt(scalar_t x, scalar_t y) const;
 
+  /** Align a world [x,y,z,yaw,pitch,roll] pose at constant normal plane clearance. */
+  vector_t alignBasePose(const vector_t& pose, scalar_t clearance) const;
+
 private:
 
   vector3_t terrainNormal_;

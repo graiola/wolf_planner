@@ -1,0 +1,37 @@
+# Import with: vcs import src < manifests/planner.repos
+# For a clean workspace. Reuse/move existing Wolf packages instead of importing
+# duplicate packages alongside a Tactix source/nav2 checkout.
+# Companion revisions are pinned; this repository uses its migration branch.
+repositories:
+  planner/wolf_planner:
+    type: git
+    url: https://github.com/graiola/wolf_planner.git
+    version: feat/ros2-embedded-mpc
+  planner/wolf_controller:
+    type: git
+    url: https://github.com/graiola/wolf_controller.git
+    version: 04bd74b943f89dd86bffaa1608cc3c7d07a4474b
+  planner/wolf_controller_core:
+    type: git
+    url: https://github.com/graiola/wolf_controller_core.git
+    version: 2a52f15141a025b8334aa8dc5ce082d6730ce547
+  planner/wolf_controller_utils:
+    type: git
+    url: https://github.com/graiola/wolf_controller_utils.git
+    version: a3aca4c994e2278d9865151eaabf75a2a81352cf
+  planner/wolf_wbid:
+    type: git
+    url: https://github.com/graiola/wolf_wbid.git
+    version: 3e1bbd91d0b6324e1cf80c2e73d1b8cef921aecc
+  planner/wolf_msgs:
+    type: git
+    url: https://github.com/graiola/wolf_msgs.git
+    version: 6649e37002b28fd020bd16f92337657dc62f2116
+  planner/wolf_estimation:
+    type: git
+    url: https://github.com/graiola/wolf_estimation.git
+    version: 8525a191dd189629f23b0042372ac4606760631f
+  planner/wolf-setup:
+    type: git
+    url: https://github.com/graiola/wolf-setup.git
+    version: d2ef55688cfe309156e74b90ec0b445f9f19ac93

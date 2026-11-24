@@ -37,6 +37,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 namespace ocs2 {
 namespace legged_robot {
 
+/** Scalar swing trajectory in the coordinate selected by the caller.
+ * Default planning uses world Z; adaptive planning uses n.dot(world position).
+ * The historical getZ* names are retained for source compatibility.
+ */
 class SwingTrajectoryPlanner {
  public:
   struct Config {

@@ -29,6 +29,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #pragma once
 
+#include <cmath>
+#include <stdexcept>
+
 #include <ocs2_centroidal_model/CentroidalModelInfo.h>
 #include <ocs2_core/constraint/StateInputConstraint.h>
 
@@ -48,18 +51,18 @@ namespace legged_robot {
  * possible to produce tangential forces without applying a regular normal force on that foot, or to "pull" on the foot with magnitude up to
  * the gripping force.
  *
- * The regularization prevents the constraint gradient / hessian to go to infinity when Fx = Fz = 0. It also creates a parabolic safety
+ * The regularization prevents the constraint gradient / hessian to go to infinity when Fx = Fy = 0. It also creates a parabolic safety
  * margin to the friction cone. For example: when Fx = Fy = 0 the constraint zero-crossing will be at Fz = 1/frictionCoefficient *
  * sqrt(regularization) instead of Fz = 0
  *
  */
-class FrictionConeConstraint final : public StateInputConstraint {
+class FrictionConeConstraint : public StateInputConstraint {
  public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   /**
    * frictionCoefficient: The coefficient of friction.
-   * regularization: A positive number to regulize the friction constraint. refer to the FrictionConeConstraint documentation.
+   * regularization: A positive number to regularize the friction constraint. refer to the FrictionConeConstraint documentation.
    * gripperForce: Gripper force in normal direction.
    * hessianDiagonalShift: The Hessian shift to assure a strictly-convex quadratic constraint approximation.
    */
@@ -70,9 +73,11 @@ class FrictionConeConstraint final : public StateInputConstraint {
           regularization(regularizationParam),
           gripperForce(gripperForceParam),
           hessianDiagonalShift(hessianDiagonalShiftParam) {
-      assert(frictionCoefficient > 0.0);
-      assert(regularization > 0.0);
-      assert(hessianDiagonalShift >= 0.0);
+      if (!std::isfinite(frictionCoefficient) || frictionCoefficient <= 0.0 ||
+          !std::isfinite(regularization) || regularization <= 0.0 ||
+          !std::isfinite(gripperForce) || !std::isfinite(hessianDiagonalShift) || hessianDiagonalShift < 0.0) {
+        throw std::invalid_argument("Invalid friction cone configuration");
+      }
     }
 
     scalar_t frictionCoefficient;
@@ -102,14 +107,16 @@ class FrictionConeConstraint final : public StateInputConstraint {
   VectorFunctionQuadraticApproximation getQuadraticApproximation(scalar_t time, const vector_t& state, const vector_t& input,
                                                                  const PreComputation& preComp) const override;
 
-  /** Sets the estimated terrain normal expressed in the world frame. */
-  void setSurfaceNormalInWorld(const vector3_t& surfaceNormalInWorld);
+ protected:
+  FrictionConeConstraint(const FrictionConeConstraint& other) = default;
+
+  /** Frozen per-solve terrain orientation. The default planner uses a level plane.
+   * The adaptive planner overrides this boundary; cone values and derivatives
+   * remain shared so both formulations use exactly the same mathematics.
+   */
+  virtual matrix3_t worldToTerrainRotation(const PreComputation&) const { return matrix3_t::Identity(); }
 
  private:
-  struct LocalForceDerivatives {
-    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-    matrix3_t dF_du;  // derivative local force w.r.t. forces in world frame
-  };
 
   struct ConeLocalDerivatives {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -123,12 +130,10 @@ class FrictionConeConstraint final : public StateInputConstraint {
     matrix3_t d2Cone_du2;
   };
 
-  FrictionConeConstraint(const FrictionConeConstraint& other) = default;
   vector_t coneConstraint(const vector3_t& localForces) const;
-  LocalForceDerivatives computeLocalForceDerivatives(const vector3_t& forcesInBodyFrame) const;
   ConeLocalDerivatives computeConeLocalDerivatives(const vector3_t& localForces) const;
   ConeDerivatives computeConeConstraintDerivatives(const ConeLocalDerivatives& coneLocalDerivatives,
-                                                   const LocalForceDerivatives& localForceDerivatives) const;
+                                                   const matrix3_t& worldToTerrain) const;
 
   matrix_t frictionConeInputDerivative(size_t inputDim, const ConeDerivatives& coneDerivatives) const;
   matrix_t frictionConeSecondDerivativeInput(size_t inputDim, const ConeDerivatives& coneDerivatives) const;
@@ -140,8 +145,6 @@ class FrictionConeConstraint final : public StateInputConstraint {
   const size_t contactPointIndex_;
   const CentroidalModelInfo info_;
 
-  // rotation world to terrain
-  matrix3_t t_R_w = matrix3_t::Identity();
 };
 
 }  // namespace legged_robot

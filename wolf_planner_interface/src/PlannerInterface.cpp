@@ -1,203 +1,232 @@
-/*
- * SPDX-License-Identifier: BSD-3-Clause
+/* SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) Gennaro Raiola
  */
-
-// Pinocchio
-#include <pinocchio/fwd.hpp>  // forward declarations must be included first.
+#include <pinocchio/fwd.hpp>
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
-
 #include <ocs2_centroidal_model/AccessHelperFunctions.h>
-#include <ocs2_centroidal_model/CentroidalModelPinocchioMapping.h>
 #include <ocs2_centroidal_model/ModelHelperFunctions.h>
-
-#include <wolf_controller_utils/geometry.h>
-
+#include <ocs2_robotic_tools/common/RotationTransforms.h>
+#include <ocs2_robotic_tools/common/RotationDerivativesTransforms.h>
+#include <ocs2_core/thread_support/SetThreadPriority.h>
 #include "wolf_planner_interface/PlannerInterface.h"
+#include "wolf_planner_interface/ContactMode.h"
+#include "wolf_planner_interface/ros2/CommandInterface.h"
+#include "wolf_planner_interface/ros2/Parameters.h"
+#include "wolf_planner_interface/visualization/PlannerVisualization.h"
+#include <cmath>
+#include <set>
+#include <stdexcept>
 
-namespace wolf_planner
-{
+namespace wolf_planner {
+PlannerInterface::~PlannerInterface() { shutdownWorker(); }
 
-PlannerInterface::~PlannerInterface()
-{
-  threadRunning_ = false;
-  if (mpcThread_.joinable()) {
-    mpcThread_.join();
+bool PlannerInterface::setup(const rclcpp::Node::SharedPtr& node, const std::string& taskFile,
+    const std::string& urdfFile, const std::string& referenceFile, bool verbose) {
+  nodeHandle_ = node;
+  worldFrame_ = parameter(node, "planning_frame", std::string("world"));
+  if (worldFrame_.empty() || worldFrame_.front() == '/') throw std::invalid_argument("planning_frame must be a nonempty TF frame without a leading slash");
+  setupLeggedInterface(taskFile, urdfFile, referenceFile, verbose);
+  const auto& info = leggedInterface_->getCentroidalModelInfo();
+  if (info.numThreeDofContacts != 4 || info.numSixDofContacts != 0 ||
+      info.stateDim != 12 + info.actuatedDofNum || info.inputDim != 12 + info.actuatedDofNum) {
+    throw std::invalid_argument("The Wolf controller transport requires four point contacts and a 6-DoF floating base");
   }
-  std::cerr << "########################################################################";
-  std::cerr << "\n### MPC Benchmarking";
-  std::cerr << "\n###   Maximum : " << mpcTimer_.getMaxIntervalInMilliseconds() << "[ms].";
-  std::cerr << "\n###   Average : " << mpcTimer_.getAverageInMilliseconds() << "[ms]." << std::endl;
-  std::cerr << "########################################################################";
-}
-
-bool PlannerInterface::setup(ros::NodeHandle &nodeHandle, const std::string &taskFile, const std::string &urdfFile, const std::string &referenceFile, bool verbose)
-{
-  nodeHandle_ = nodeHandle;
-
-  // Resize and initialize
-  mpcDesFootPositions_.resize(4,vector3_t::Zero());
-  mpcDesFootVelocities_.resize(4,vector3_t::Zero());
-  mpcDesContactForces_.resize(4,vector3_t::Zero());
-
-  setupLeggedInterface(taskFile,urdfFile,referenceFile,verbose);
-
+  const auto& footNames = leggedInterface_->modelSettings().contactNames3DoF;
+  if (footNames.size() != 4 || std::set<std::string>(footNames.begin(), footNames.end()).size() != 4) {
+    throw std::invalid_argument("contactNames3DoF must contain four unique names in LF,LH,RF,RH order");
+  }
+  const auto order = parameter(node, "contact_order", std::vector<std::string>{"LF", "LH", "RF", "RH"});
+  if (order != std::vector<std::string>{"LF", "LH", "RF", "RH"}) {
+    throw std::invalid_argument("contact_order must be [LF,LH,RF,RH], matching task.info contactNames3DoF");
+  }
   setupPinocchioKinematics();
-
-  setupVisualization();
-
+  mpcDesFootPositions_.assign(4, vector3_t::Zero());
+  mpcDesFootVelocities_.assign(4, vector3_t::Zero());
+  mpcDesContactForces_.assign(4, vector3_t::Zero());
+  mpcDesJointPositions_.setZero(info.actuatedDofNum);
+  mpcDesJointVelocities_.setZero(info.actuatedDofNum);
+  safetyChecker_ = std::make_shared<SafetyChecker>(info);
+  commands_ = std::make_shared<CommandInterface>(node, leggedInterface_->getReferenceManagerPtr(),
+      leggedInterface_->getLeggedReferenceManagerPtr()->getGaitSchedule(), referenceFile,
+      parameter(node, "gait_file", std::string{}), topicPrefix_, worldFrame_, info.actuatedDofNum,
+      leggedInterface_->mpcSettings().timeHorizon_);
+  mpc_->getSolverPtr()->setReferenceManager(leggedInterface_->getReferenceManagerPtr());
+  mpc_->getSolverPtr()->addSynchronizedModule(commands_);
   setupSynchronizedModules();
-
-  // Safety Checker
-  safetyChecker_ = std::make_shared<SafetyChecker>(leggedInterface_->getCentroidalModelInfo());
-
+  if (parameter(node, "visualize", true)) {
+    visualization_ = std::make_shared<PlannerVisualization>(node, leggedInterface_, topicPrefix_, worldFrame_);
+  }
   return true;
 }
 
-void PlannerInterface::setupMrt()
-{
+void PlannerInterface::setupPinocchioKinematics() {
+  const auto& info = leggedInterface_->getCentroidalModelInfo();
+  pinocchioMapping_ = std::make_shared<CentroidalModelPinocchioMapping>(info);
+  pinocchioMapping_->setPinocchioInterface(leggedInterface_->getPinocchioInterface());
+  eeKinematics_ = std::make_shared<PinocchioEndEffectorKinematics>(leggedInterface_->getPinocchioInterface(),
+      *pinocchioMapping_, leggedInterface_->modelSettings().contactNames3DoF);
+  eeKinematics_->setPinocchioInterface(leggedInterface_->getPinocchioInterface());
+  const auto& model = leggedInterface_->getPinocchioInterface().getModel();
+  // The root uses translation + spherical-ZYX. Every actuated coordinate must have a name.
+  jointNames_.assign(info.actuatedDofNum, std::string{});
+  for (pinocchio::JointIndex index = 1; index < model.njoints; ++index) {
+    const auto& joint = model.joints[index];
+    if (joint.idx_q() < 6) continue;
+    if (joint.nq() != 1 || joint.nv() != 1 || joint.idx_q() - 6 >= static_cast<int>(jointNames_.size())) {
+      throw std::invalid_argument("Wolf postural transport requires scalar actuated joints");
+    }
+    jointNames_.at(joint.idx_q() - 6) = model.names[index];
+  }
+  for (const auto& name : jointNames_) if (name.empty()) throw std::invalid_argument("Incomplete MPC joint-name mapping");
+}
+
+void PlannerInterface::setupMrt() {
+  if (mpcThread_.joinable()) throw std::logic_error("MPC worker already initialized");
+  const double frequency = leggedInterface_->mpcSettings().mpcDesiredFrequency_;
+  if (!std::isfinite(frequency) || frequency <= 0) throw std::invalid_argument("mpcDesiredFrequency must be positive");
   mpcMrtInterface_ = std::make_shared<MPC_MRT_Interface>(*mpc_);
   mpcMrtInterface_->initRollout(&leggedInterface_->getRollout());
-  mpcTimer_.reset();
-
   threadRunning_ = true;
-  mpcThread_ = std::thread([&]() {
-    while (threadRunning_) {
-      try {
-        executeAndSleep(
-              [&]() {
-          if (plannerRunning_) {
-            mpcTimer_.startTimer();
-            mpcMrtInterface_->advanceMpc();
-            mpcTimer_.endTimer();
-          }
-        },
-        leggedInterface_->mpcSettings().mpcDesiredFrequency_);
-      } catch (const std::exception& e) {
-        threadRunning_ = false;
-        plannerRunning_ = false;
-        ROS_ERROR_STREAM("[PlannerInterface] MPC error: " << e.what());
+  mpcThread_ = std::thread(&PlannerInterface::runMpc, this);
+  if (parameter(nodeHandle_, "set_thread_priority", false)) {
+    setThreadPriority(leggedInterface_->sqpSettings().threadPriority, mpcThread_);
+  }
+}
+
+void PlannerInterface::runMpc() {
+  const std::chrono::duration<double> period(1.0 / leggedInterface_->mpcSettings().mpcDesiredFrequency_);
+  std::unique_lock<std::mutex> lock(workerMutex_);
+  while (threadRunning_) {
+    workerCondition_.wait(lock, [this] { return !threadRunning_ || plannerRunning_; });
+    if (!threadRunning_) break;
+    const auto next = std::chrono::steady_clock::now() + period;
+    try {
+      // Only this worker advances the MPC. Reset/stop take the same lock.
+      mpcMrtInterface_->advanceMpc();
+    } catch (const std::exception& error) {
+      RCLCPP_ERROR(nodeHandle_->get_logger(), "MPC solve failed: %s", error.what());
+      failed_ = true; plannerRunning_ = false; commands_->disable();
+    } catch (...) {
+      RCLCPP_ERROR(nodeHandle_->get_logger(), "MPC solve failed with an unknown exception");
+      failed_ = true; plannerRunning_ = false; commands_->disable();
+    }
+    workerCondition_.wait_until(lock, next, [this] { return !threadRunning_ || !plannerRunning_; });
+  }
+}
+
+void PlannerInterface::starting(const SystemObservation& observation) {
+  std::lock_guard<std::mutex> lock(workerMutex_);
+  if (!mpcMrtInterface_) throw std::logic_error("setupMrt must precede starting");
+  timeOffset_ = observation.time;
+  auto initial = observation;
+  initial.time = 0.0;
+  lastObservationTime_ = 0.0; activePolicy_ = false; evaluatedPolicy_ = false; failed_ = false;
+  mpcMrtInterface_->reset();
+  mpcMrtInterface_->resetMpcNode(TargetTrajectories({initial.time}, {initial.state}, {initial.input}));
+  commands_->reset(initial);
+  mpcMrtInterface_->setCurrentObservation(initial);
+  plannerRunning_ = true;
+  workerCondition_.notify_one();
+}
+
+void PlannerInterface::stopping() {
+  plannerRunning_ = false;
+  workerCondition_.notify_one();
+  std::lock_guard<std::mutex> lock(workerMutex_);
+  if (commands_) commands_->disable();
+}
+
+void PlannerInterface::clearFailure() {
+  std::lock_guard<std::mutex> lock(workerMutex_);
+  if (plannerRunning_) throw std::logic_error("Cannot rearm a running planner");
+  failed_ = false;
+}
+
+void PlannerInterface::shutdownWorker() {
+  plannerRunning_ = false; threadRunning_ = false;
+  workerCondition_.notify_one();
+  if (mpcThread_.joinable()) mpcThread_.join();
+}
+
+PlannerInterface::PolicyStatus PlannerInterface::fail(const std::string& reason) {
+  failed_ = true;
+  stopping();
+  RCLCPP_ERROR(nodeHandle_->get_logger(), "Planner stopped: %s", reason.c_str());
+  return PolicyStatus::Failed;
+}
+
+PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation& observation) {
+  if (failed_) return PolicyStatus::Failed;
+  if (!plannerRunning_) return PolicyStatus::Waiting;
+  const auto& info = leggedInterface_->getCentroidalModelInfo();
+  observation.time -= timeOffset_;
+  if (!std::isfinite(observation.time) || observation.time < lastObservationTime_ ||
+      observation.state.size() != info.stateDim || observation.input.size() != info.inputDim ||
+      !observation.state.allFinite() || !observation.input.allFinite() || observation.mode > 15) {
+    return fail("Invalid or backwards observation");
+  }
+  lastObservationTime_ = observation.time;
+  mpcMrtInterface_->setCurrentObservation(observation);
+  commands_->setObservation(observation);
+  if (!mpcMrtInterface_->initialPolicyReceived()) return PolicyStatus::Waiting;
+  activePolicy_ = mpcMrtInterface_->updatePolicy() || activePolicy_;
+  if (!activePolicy_) return PolicyStatus::Waiting;
+  try {
+    const auto& policy = mpcMrtInterface_->getPolicy();
+    if (policy.timeTrajectory_.empty() || observation.time < policy.timeTrajectory_.front() ||
+        observation.time > policy.timeTrajectory_.back()) {
+      // A slow first solve can already be obsolete. Wait for a fresh solution within
+      // the node's bounded startup interval; never extrapolate an expired policy.
+      if (!evaluatedPolicy_) return PolicyStatus::Waiting;
+      return fail("MPC policy is outside its valid time horizon");
+    }
+    vector_t optimizedState, optimizedInput;
+    mpcMrtInterface_->evaluatePolicy(observation.time, observation.state, optimizedState, optimizedInput, plannedMode_);
+    if (optimizedState.size() != info.stateDim || optimizedInput.size() != info.inputDim ||
+        !optimizedState.allFinite() || !optimizedInput.allFinite() || plannedMode_ > 15 ||
+        !safetyChecker_->check(observation, optimizedState, optimizedInput)) {
+      return fail("Invalid MPC output or failed orientation check");
+    }
+    observation.input = optimizedInput;
+    auto& pinocchioInterface = leggedInterface_->getPinocchioInterface();
+    const auto& model = pinocchioInterface.getModel();
+    auto& data = pinocchioInterface.getData();
+    const vector_t configuration = pinocchioMapping_->getPinocchioJointPosition(optimizedState);
+    updateCentroidalDynamics(pinocchioInterface, info, configuration);
+    const vector_t velocity = pinocchioMapping_->getPinocchioJointVelocity(optimizedState, optimizedInput);
+    pinocchio::forwardKinematics(model, data, configuration, velocity);
+    pinocchio::updateFramePlacements(model, data);
+    mpcDesBasePosition_ = configuration.head<3>();
+    mpcDesBaseLinearVelocity_ = velocity.head<3>();
+    const vector3_t angles = configuration.segment<3>(3);
+    const vector3_t angleRates = velocity.segment<3>(3);
+    mpcDesBaseQuat_ = Eigen::Quaterniond(getRotationMatrixFromZyxEulerAngles(angles)).normalized();
+    mpcDesBaseAngularVelocity_ = getGlobalAngularVelocityFromEulerAnglesZyxDerivatives(angles, angleRates);
+    mpcDesJointPositions_ = configuration.tail(info.actuatedDofNum);
+    mpcDesJointVelocities_ = velocity.tail(info.actuatedDofNum);
+    for (std::size_t index = 0; index < 4; ++index) {
+      mpcDesContactForces_[index] = centroidal_model::getContactForces(optimizedInput, index, info);
+    }
+    mpcDesFootPositions_ = eeKinematics_->getPosition(optimizedState);
+    mpcDesFootVelocities_ = eeKinematics_->getVelocity(optimizedState, optimizedInput);
+    if (!velocity.allFinite() || !mpcDesBaseQuat_.coeffs().allFinite() ||
+        !mpcDesBaseAngularVelocity_.allFinite()) return fail("Non-finite reconstructed reference");
+    for (std::size_t index = 0; index < 4; ++index) {
+      if (!mpcDesFootPositions_[index].allFinite() || !mpcDesFootVelocities_[index].allFinite()) {
+        return fail("Non-finite reconstructed foot reference");
       }
     }
-  });
-  setThreadPriority(leggedInterface_->sqpSettings().threadPriority, mpcThread_);
-}
-
-void PlannerInterface::starting(SystemObservation &observation)
-{
-
-  timeOffset_ = observation.time;
-
-  TargetTrajectories targetTrajectories({observation.time}, {observation.state}, {observation.input});
-
-  // Set the first observation and command and wait for optimization to finish
-  mpcMrtInterface_->setCurrentObservation(observation);
-  mpcMrtInterface_->getReferenceManager().setTargetTrajectories(targetTrajectories);
-  ROS_INFO_STREAM("[PlannerInterface] Waiting for the initial policy ...");
-  while (!mpcMrtInterface_->initialPolicyReceived() && ros::ok()) {
-    mpcMrtInterface_->advanceMpc();
-    ros::WallRate(leggedInterface_->mpcSettings().mrtDesiredFrequency_).sleep();
+  } catch (const std::exception& error) {
+    return fail(error.what());
   }
-  ROS_INFO_STREAM("[PlannerInterface] Initial policy has been received.");
-
-  ROS_INFO_STREAM("[PlannerInterface] Starting the planner");
-
-  plannerRunning_ = true;
+  evaluatedPolicy_ = true;
+  return PolicyStatus::Ready;
 }
 
-void PlannerInterface::stopping()
-{
-  ROS_INFO_STREAM("[PlannerInterface] Stopping the planner");
-
-  plannerRunning_ = false;
-}
-
-bool PlannerInterface::updatePolicy(SystemObservation &observation)
-{
-  // Remove time offset
-  observation.time = observation.time - timeOffset_;
-
-  // Update the current state of the system
-  mpcMrtInterface_->setCurrentObservation(observation);
-
-  // Load the latest MPC policy
-  mpcMrtInterface_->updatePolicy();
-
-  // Evaluate the current policy
-  vector_t optimizedState, optimizedInput;
-  size_t plannedMode = 0;  // The mode that is active at the time the policy is evaluated at (NOTE: this is modified by the planner)
-  mpcMrtInterface_->evaluatePolicy(observation.time, observation.state, optimizedState, optimizedInput, plannedMode);
-
-  // This is the input for the WBC (NOTE: we don't use it right now, instead we publish with specific topics for WoLF)
-  observation.input = optimizedInput;
-
-  // Safety check, if failed, stop the planner
-  if (!safetyChecker_->check(observation, optimizedState, optimizedInput))
-  {
-    ROS_ERROR_STREAM("[PlannerInterface] Safety check failed, stopping the planner.");
-    threadRunning_ = false;
-    plannerRunning_ = false;
-    return false;
+void PlannerInterface::updateVisualization(const SystemObservation&) {
+  if (visualization_ && activePolicy_) {
+    visualization_->update(mpcMrtInterface_->getPolicy(), mpcDesFootPositions_, mpcDesContactForces_, plannedMode_);
   }
-
-  // Update pinocchio
-  const auto& mpcModel = leggedInterface_->getPinocchioInterface().getModel();
-  auto& mpcData = leggedInterface_->getPinocchioInterface().getData();
-  pinocchio::forwardKinematics(mpcModel, mpcData, centroidal_model::getGeneralizedCoordinates(optimizedState, leggedInterface_->getCentroidalModelInfo()));
-  pinocchio::computeJointJacobians(mpcModel, mpcData);
-  pinocchio::updateFramePlacements(mpcModel, mpcData);
-
-  // Update desired values
-  CentroidalModelPinocchioMapping pinocchioMapping(leggedInterface_->getCentroidalModelInfo());
-  pinocchioMapping.setPinocchioInterface(leggedInterface_->getPinocchioInterface());
-  mpcDesJointPositions_ = pinocchioMapping.getPinocchioJointPosition(optimizedState);
-  pinocchio::forwardKinematics(mpcModel, mpcData, mpcDesJointPositions_);
-  pinocchio::computeJointJacobians(mpcModel, mpcData, mpcDesJointPositions_);
-  pinocchio::updateFramePlacements(mpcModel, mpcData);
-  ocs2::updateCentroidalDynamics(leggedInterface_->getPinocchioInterface(), leggedInterface_->getCentroidalModelInfo(), mpcDesJointPositions_);
-  mpcDesJointVelocities_ = pinocchioMapping.getPinocchioJointVelocity(optimizedState, optimizedInput);
-  pinocchio::forwardKinematics(mpcModel, mpcData, mpcDesJointPositions_, mpcDesJointVelocities_);
-
-  // Retrieve MPC optimized output
-  //const auto& mpcPosDes = centroidal_model::getJointAngles(optimizedState, leggedInterface_->getCentroidalModelInfo());
-  //const auto& mpcVelDes = centroidal_model::getJointVelocities(optimizedInput, leggedInterface_->getCentroidalModelInfo());
-  //const auto& mpcBasePosDesEul = centroidal_model::getBasePose(optimizedState, leggedInterface_->getCentroidalModelInfo());
-
-  mpcDesBasePosition_ << mpcDesJointPositions_(0), mpcDesJointPositions_(1), mpcDesJointPositions_(2);
-
-  mpcDesBaseLinearVelocity_ << mpcDesJointVelocities_(0), mpcDesJointVelocities_(1), mpcDesJointVelocities_(2);
-
-  mpcDesBaseAngularVelocity_ << mpcDesJointVelocities_(3), mpcDesJointVelocities_(4), mpcDesJointVelocities_(5);
-
-  // ZYX conversion to quat
-  wolf_controller_utils::rpyToQuat(mpcDesJointPositions_(5),mpcDesJointPositions_(4),mpcDesJointPositions_(3),mpcDesBaseQuat_);
-  mpcDesBaseQuat_.normalize();
-
-  // std::vector<size_t> contactIds = leggedInterface_->getCentroidalModelInfo().endEffectorFrameIndices;
-  // Absolute ids not required. Ids are referred to leggedInterface_->getCentroidalModelInfo().numThreeDofContacts
-  mpcDesContactForces_[0] = centroidal_model::getContactForces(optimizedInput, 0, leggedInterface_->getCentroidalModelInfo()); // LF
-  mpcDesContactForces_[1] = centroidal_model::getContactForces(optimizedInput, 1, leggedInterface_->getCentroidalModelInfo()); // LH
-  mpcDesContactForces_[2] = centroidal_model::getContactForces(optimizedInput, 2, leggedInterface_->getCentroidalModelInfo()); // RF
-  mpcDesContactForces_[3] = centroidal_model::getContactForces(optimizedInput, 3, leggedInterface_->getCentroidalModelInfo()); // RH
-
-  eeKinematics_->setPinocchioInterface(leggedInterface_->getPinocchioInterface());
-  mpcDesFootPositions_ = eeKinematics_->getPosition(optimizedState);
-  mpcDesFootVelocities_ = eeKinematics_->getVelocity(optimizedState, optimizedInput);
-
-  return true;
 }
-
-void PlannerInterface::setupPinocchioKinematics()
-{
-  // Pinocchio EE Kinematics
-  pinocchioMapping_ = std::make_shared<CentroidalModelPinocchioMapping>(leggedInterface_->getCentroidalModelInfo());
-  eeKinematics_ = std::make_shared<PinocchioEndEffectorKinematics>(leggedInterface_->getPinocchioInterface(),
-                                                                   *pinocchioMapping_,
-                                                                   leggedInterface_->modelSettings().contactNames3DoF);
-  eeKinematics_->setPinocchioInterface(leggedInterface_->getPinocchioInterface());
-
-  jointNames_ = leggedInterface_->getPinocchioInterface().getModel().names;
-};
-
-} // namespace wolf_planner
+}  // namespace wolf_planner

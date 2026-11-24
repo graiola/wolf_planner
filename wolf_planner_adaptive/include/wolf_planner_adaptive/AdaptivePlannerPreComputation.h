@@ -14,7 +14,6 @@
 
 #include "wolf_planner_adaptive/TerrainEstimator.h"
 
-#include "wolf_planner_adaptive/constraint/FrictionConeConstraint.h"
 
 namespace ocs2 {
 namespace legged_robot {
@@ -32,8 +31,8 @@ class AdaptivePlannerPreComputation : public LeggedRobotPreComputation {
 
   void request(RequestSet request, scalar_t t, const vector_t& x, const vector_t& u) override;
 
-  std::vector<FrictionConeConstraint::Config>& getFrictionConeConstraintConfigs() { return frictionConeConConfigs_; }
-  const std::vector<FrictionConeConstraint::Config>& getFrictionConeConstraintConfigs() const { return frictionConeConConfigs_; }
+  /** Rotation of world-frame force vectors into the current terrain frame. */
+  const matrix3_t& getWorldToTerrainRotation() const { return worldToTerrain_; }
 
   AdaptivePlannerPreComputation(const AdaptivePlannerPreComputation& other);
 
@@ -41,7 +40,7 @@ class AdaptivePlannerPreComputation : public LeggedRobotPreComputation {
 
   const TerrainEstimator* terrainEstimatorPtr_;
 
-  std::vector<FrictionConeConstraint::Config> frictionConeConConfigs_;
+  matrix3_t worldToTerrain_ = matrix3_t::Identity();
 };
 
 }  // namespace legged_robot

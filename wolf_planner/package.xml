@@ -1,24 +1,21 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<?xml version="1.0"?>
 <package format="3">
-    <name>wolf_planner</name>
-    <version>0.0.1</version>
-    <description>The wolf_planner package</description>
-    <maintainer email="gennaro.raiola@gmail.com">ToDo</maintainer>
-    <license>BSD-3-Clause</license>
-    <author email="gennaro.raiola@gmail.com">ToDo</author>
-
-    <buildtool_depend>catkin</buildtool_depend>
-    <depend>roscpp</depend>
-    <depend>wolf_planner_interface</depend>
-    <depend>angles</depend>
-    <depend>wolf_msgs</depend>
-    <depend>wolf_controller_utils</depend>
-    <depend>pinocchio</depend>
-    <depend>hpp-fcl</depend>
-    <depend>rt_gui_ros</depend>
-
-    <export>
-    </export>
-
+  <name>wolf_planner</name>
+  <version>0.1.0</version>
+  <description>ROS 2 quadruped MPC node and controller reference transport.</description>
+  <maintainer email="gennaro.raiola@gmail.com">Gennaro Raiola</maintainer>
+  <author>Gennaro Raiola</author>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>pluginlib</depend>
+  <depend>geometry_msgs</depend>
+  <depend>wolf_msgs</depend>
+  <depend>wolf_planner_interface</depend>
+  <exec_depend>wolf_planner_default</exec_depend>
+  <exec_depend>wolf_planner_adaptive</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
 </package>

@@ -1,105 +1,42 @@
-cmake_minimum_required(VERSION 3.10)
-project(wolf_planner_interface)
+cmake_minimum_required(VERSION 3.16)
+project(wolf_planner_interface VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(wolf_planner_mpc REQUIRED)
 
-find_package(catkin REQUIRED COMPONENTS
-        roscpp
-        pluginlib
-        wolf_msgs
-        wolf_controller_utils
-        )
-
-find_package(Boost REQUIRED COMPONENTS
-        system
-        filesystem
-        )
-
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
-
-find_package(pinocchio REQUIRED)
-find_package(hpp-fcl REQUIRED)
-find_package(ocs2_legged_robot REQUIRED)
-find_package(ocs2_legged_robot_ros REQUIRED)
-find_package(ocs2_self_collision REQUIRED)
-find_package(ocs2_self_collision_visualization REQUIRED)
-
-catkin_package(
-        INCLUDE_DIRS
-            include
-        LIBRARIES
-            ${PROJECT_NAME}
-        CATKIN_DEPENDS
-            roscpp
-            pluginlib
-            wolf_msgs
-            wolf_controller_utils
-        DEPENDS
-            pinocchio
-            hpp-fcl
-            ocs2_legged_robot
-            ocs2_legged_robot_ros
-            ocs2_self_collision
-            ocs2_self_collision_visualization
+add_library(${PROJECT_NAME} SHARED
+  src/constraint/EndEffectorLinearConstraint.cpp
+  src/constraint/FrictionConeConstraint.cpp
+  src/constraint/ZeroForceConstraint.cpp
+  src/constraint/NormalVelocityConstraintCppAd.cpp
+  src/constraint/ZeroVelocityConstraintCppAd.cpp
+  src/initialization/LeggedRobotInitializer.cpp
+  src/PlannerInterface.cpp
+  src/SwingTrajectoryPlanner.cpp
+  src/LeggedReferenceManager.cpp
+  src/LeggedRobotPreComputation.cpp
+  src/LeggedInterface.cpp
+  src/ros2/CommandInterface.cpp
+  src/visualization/PlannerVisualization.cpp
 )
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+target_include_directories(${PROJECT_NAME} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(${PROJECT_NAME} PUBLIC wolf_planner_mpc::mpc)
+ament_target_dependencies(${PROJECT_NAME} PUBLIC rclcpp geometry_msgs std_msgs nav_msgs visualization_msgs tf2_ros tf2_geometry_msgs)
 
-###########
-## Build ##
-###########
+install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
+  ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+install(DIRECTORY include/ DESTINATION include)
 
-include_directories(
-        include
-        ${catkin_INCLUDE_DIRS}
-        ${EIGEN3_INCLUDE_DIRS}
-        ${pinocchio_INCLUDE_DIRS}
-        ${hpp-fcl_INCLUDE_DIRS}
-        ${ocs2_legged_robot_INCLUDE_DIRS}
-        ${ocs2_legged_robot_ros_INCLUDE_DIRS}
-        ${ocs2_self_collision_INCLUDE_DIRS}
-        ${ocs2_self_collision_visualization_INCLUDE_DIRS}
-)
-
-link_directories(
-        ${pinocchio_LIBRARY_DIRS}
-)
-
-add_library(${PROJECT_NAME}
-        src/constraint/EndEffectorLinearConstraint.cpp
-        src/constraint/FrictionConeConstraint.cpp
-        src/constraint/ZeroForceConstraint.cpp
-        src/constraint/NormalVelocityConstraintCppAd.cpp
-        src/constraint/ZeroVelocityConstraintCppAd.cpp
-        src/initialization/LeggedRobotInitializer.cpp
-        src/PlannerInterface.cpp
-        src/SwingTrajectoryPlanner.cpp
-        src/LeggedReferenceManager.cpp
-        src/LeggedRobotPreComputation.cpp
-        src/LeggedInterface.cpp
-        )
-target_link_libraries(${PROJECT_NAME}
-        ${catkin_LIBRARIES}
-        ${pinocchio_LIBRARIES}
-        ${hpp-fcl_LIBRARIES}
-        ${ocs2_legged_robot_LIBRARIES}
-        ${ocs2_legged_robot_ros_LIBRARIES}
-        ${ocs2_self_collision_LIBRARIES}
-        ${ocs2_self_collision_visualization_LIBRARIES}
-        )
-target_compile_options(${PROJECT_NAME} PUBLIC ${OCS2_CXX_FLAGS})
-
-#############
-## Install ##
-#############
-
-# Mark executables and/or libraries for installation
-install(TARGETS ${PROJECT_NAME}
-        ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-        LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-        RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-        )
-
-# Mark cpp header files for installation
-install(DIRECTORY include/${PROJECT_NAME}/
-        DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
-        FILES_MATCHING PATTERN "*.h"
-        )
+ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+ament_export_dependencies(rclcpp geometry_msgs std_msgs nav_msgs visualization_msgs tf2_ros tf2_geometry_msgs wolf_planner_mpc)
+ament_package()

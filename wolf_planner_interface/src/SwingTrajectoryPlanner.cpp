@@ -31,6 +31,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <boost/property_tree/ptree.hpp>
 
 #include "wolf_planner_interface/SwingTrajectoryPlanner.h"
+#include "wolf_planner_interface/ContactMode.h"
 
 #include <ocs2_core/misc/Lookup.h>
 
@@ -162,7 +163,7 @@ feet_array_t<std::vector<bool>> SwingTrajectoryPlanner::extractContactFlags(cons
   std::fill(contactFlagStock.begin(), contactFlagStock.end(), std::vector<bool>(numPhases));
 
   for (size_t i = 0; i < numPhases; i++) {
-    const auto contactFlag = modeNumber2StanceLeg(phaseIDsStock[i]);
+    const auto contactFlag = wolf_planner::decodeContactMode(phaseIDsStock[i]);
     for (size_t j = 0; j < numFeet_; j++) {
       contactFlagStock[j][i] = contactFlag[j];
     }

@@ -47,21 +47,16 @@ namespace legged_robot {
 AdaptivePlannerPreComputation::AdaptivePlannerPreComputation(PinocchioInterface pinocchioInterface, CentroidalModelInfo info,
                                                      const SwingTrajectoryPlanner& swingTrajectoryPlanner, const TerrainEstimator& terrainEstimator,
                                                      ModelSettings settings)
-    : LeggedRobotPreComputation(pinocchioInterface,info,swingTrajectoryPlanner,settings),
-      terrainEstimatorPtr_(&terrainEstimator)
-{
-  frictionConeConConfigs_.resize(info_.numThreeDofContacts);
-}
+    : LeggedRobotPreComputation(std::move(pinocchioInterface), std::move(info), swingTrajectoryPlanner, std::move(settings)),
+      terrainEstimatorPtr_(&terrainEstimator) {}
 
 /******************************************************************************************************/
 /******************************************************************************************************/
 /******************************************************************************************************/
 AdaptivePlannerPreComputation::AdaptivePlannerPreComputation(const AdaptivePlannerPreComputation& rhs)
     : LeggedRobotPreComputation(rhs),
-      terrainEstimatorPtr_(rhs.terrainEstimatorPtr_)
-{
-  frictionConeConConfigs_.resize(rhs.frictionConeConConfigs_.size());
-}
+      terrainEstimatorPtr_(rhs.terrainEstimatorPtr_),
+      worldToTerrain_(rhs.worldToTerrain_) {}
 
 /******************************************************************************************************/
 /******************************************************************************************************/
@@ -71,30 +66,28 @@ void AdaptivePlannerPreComputation::request(RequestSet request, scalar_t t, cons
     return;
   }
 
-  // lambda to set config for normal velocity constraints
+  // The adaptive spline uses s = normal.dot(position), including plane offset.
+  // Enforce normal.dot(velocity) - s_dot + gain * (normal.dot(position) - s) = 0.
   auto eeNormalVelConConfig = [&](size_t footIndex) {
     EndEffectorLinearConstraint::Config config;
     config.b = (vector_t(1) << -swingTrajectoryPlannerPtr_->getZvelocityConstraint(footIndex, t)).finished();
     config.Av = (matrix_t(1, 3) << terrainEstimatorPtr_->getTerrainNormal().transpose()).finished();
     if (!numerics::almost_eq(settings_.positionErrorGain, 0.0)) {
       config.b(0) -= settings_.positionErrorGain * swingTrajectoryPlannerPtr_->getZpositionConstraint(footIndex, t);
-      config.Ax = settings_.positionErrorGain * (matrix_t(1, 3) << terrainEstimatorPtr_->getTerrainNormal()).finished();
+      config.Ax = settings_.positionErrorGain * terrainEstimatorPtr_->getTerrainNormal().transpose();
     }
     return config;
   };
 
-  // lambda to set config for friction cone constraints
-  auto frictionConeConConfig = [&](size_t footIndex) {
-    FrictionConeConstraint::Config config;
-    config.terrainNormal << terrainEstimatorPtr_->getTerrainNormal();
-    // TODO missing other params
-    return config;
-  };
-
-  if (request.contains(Request::Constraint)) {
-    for (size_t i = 0; i < info_.numThreeDofContacts; i++) {
+  if (request.containsAny(Request::Constraint + Request::SoftConstraint)) {
+    // FromTwoVectors(UnitZ, normal) maps terrain axes into the world frame.
+    // Forces arrive in the world frame, so the cone needs the inverse rotation.
+    // Cache it once per request for all feet and all value/derivative calls.
+    const auto terrainToWorld = Eigen::Quaterniond::FromTwoVectors(
+        vector3_t::UnitZ(), terrainEstimatorPtr_->getTerrainNormal()).toRotationMatrix();
+    worldToTerrain_ = terrainToWorld.transpose();
+    for (size_t i = 0; i < info_.numThreeDofContacts; ++i) {
       eeNormalVelConConfigs_[i] = eeNormalVelConConfig(i);
-      frictionConeConConfigs_[i] = frictionConeConConfig(i);
     }
   }
 

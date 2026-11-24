@@ -4,14 +4,16 @@
  */
 
 #include "wolf_planner_adaptive/AdaptivePlannerRobotInterface.h"
+#include "wolf_planner_adaptive/constraint/AdaptiveFrictionConeConstraint.h"
+
+#include <cmath>
+#include <stdexcept>
 
 #include "wolf_planner_adaptive/AdaptivePlannerPreComputation.h"
 #include "wolf_planner_adaptive/AdaptivePlannerReferenceManager.h"
 #include "wolf_planner_adaptive/TerrainEstimator.h"
 #include "wolf_planner_adaptive/ContactForcesEstimator.h"
 #include "wolf_planner_adaptive/OdomEstimator.h"
-
-#include <ocs2_pinocchio_interface/PinocchioEndEffectorKinematics.h>
 
 namespace wolf_planner {
 
@@ -34,14 +36,17 @@ void AdaptivePlannerRobotInterface::setupReferenceManager(const std::string& tas
   loadData::loadCppDataType(referenceFile, "comHeight", comHeight);
   loadData::loadCppDataType(referenceFile, "stepReflexHeight", stepReflexHeight);
   loadData::loadCppDataType(referenceFile, "forceThreshold", forceThreshold);
+  if (!std::isfinite(comHeight) || comHeight <= 0.0 ||
+      !std::isfinite(stepReflexHeight) || stepReflexHeight < 0.0 ||
+      !std::isfinite(forceThreshold) || forceThreshold <= 0.0) {
+    throw std::invalid_argument("Adaptive reference requires finite comHeight > 0, stepReflexHeight >= 0, and forceThreshold > 0");
+  }
 
-  std::unique_ptr<EndEffectorKinematics<scalar_t>> eeKinematicsPtr = getEeKinematicsPtr({modelSettings_.contactNames3DoF}, "all_feet");
-
-  referenceManagerPtr_ = std::make_shared<AdaptivePlannerReferenceManager>(*pinocchioInterfacePtr_,centroidalModelInfo_,loadGaitSchedule(referenceFile, verbose), std::move(swingTrajectoryPlanner),
+  referenceManagerPtr_ = std::make_shared<AdaptivePlannerReferenceManager>(centroidalModelInfo_,loadGaitSchedule(referenceFile, verbose), std::move(swingTrajectoryPlanner),
                                                                            std::move(terrainEstimator),
                                                                            std::move(contactForcesEstimator),
                                                                            std::move(odomEstimator),
-                                                                           *eeKinematicsPtr,comHeight,stepReflexHeight,forceThreshold);
+                                                                           comHeight,stepReflexHeight,forceThreshold);
 }
 
 /******************************************************************************************************/
@@ -52,6 +57,12 @@ void AdaptivePlannerRobotInterface::setupPreComputation(const std::string& /*tas
       *pinocchioInterfacePtr_, centroidalModelInfo_,
         *referenceManagerPtr_->getSwingTrajectoryPlanner(),
         *dynamic_cast<AdaptivePlannerReferenceManager&>(*referenceManagerPtr_).getTerrainEstimator(), modelSettings_);
+}
+
+std::unique_ptr<StateInputConstraint> AdaptivePlannerRobotInterface::getFrictionConeConstraint(
+    size_t contactPointIndex, scalar_t frictionCoefficient) {
+  return std::make_unique<AdaptiveFrictionConeConstraint>(
+      *referenceManagerPtr_, FrictionConeConstraint::Config(frictionCoefficient), contactPointIndex, centroidalModelInfo_);
 }
 
 }  // namespace wolf_planner

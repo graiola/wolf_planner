@@ -73,9 +73,7 @@ LeggedInterface::LeggedInterface(const std::string& taskFile, const std::string&
   loadData::loadStdVector(taskFile, "model_settings.contactNames3DoF", modelSettings_.contactNames3DoF);
 
   mpcSettings_ = mpc::loadSettings(taskFile, "mpc", verbose);
-  ddpSettings_ = ddp::loadSettings(taskFile, "ddp", verbose);
   sqpSettings_ = sqp::loadSettings(taskFile, "sqp", verbose);
-  ipmSettings_ = ipm::loadSettings(taskFile, "ipm", verbose);
   rolloutSettings_ = rollout::loadSettings(taskFile, "rollout", verbose);
 }
 
@@ -147,11 +145,36 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
   pinocchioInterfacePtr_ =
       std::make_unique<PinocchioInterface>(centroidal_model::createPinocchioInterface(urdfFile, modelSettings_.jointNames));
 
+  // The configured state weights and initial joint values use jointNames.
+  // Pinocchio reduces a model without promising to reorder its coordinates.
+  // Refuse a mismatch instead of applying another leg's state/cost weights.
+  const auto& model = pinocchioInterfacePtr_->getModel();
+  std::vector<std::string> coordinates(model.nq - 6);
+  for (pinocchio::JointIndex index = 1; index < model.njoints; ++index) {
+    const auto& joint = model.joints[index];
+    if (joint.idx_q() < 6) continue;
+    if (joint.nq() != 1 || joint.nv() != 1) {
+      throw std::invalid_argument("Wolf MPC requires scalar actuated joints");
+    }
+    coordinates.at(joint.idx_q() - 6) = model.names[index];
+  }
+  if (coordinates != modelSettings_.jointNames) {
+    throw std::invalid_argument("task.info model_settings.jointNames must follow the reduced Pinocchio coordinate order");
+  }
+
   // CentroidalModelInfo
   centroidalModelInfo_ = centroidal_model::createCentroidalModelInfo(
       *pinocchioInterfacePtr_, centroidal_model::loadCentroidalType(taskFile),
       centroidal_model::loadDefaultJointState(pinocchioInterfacePtr_->getModel().nq - 6, referenceFile), modelSettings_.contactNames3DoF,
       modelSettings_.contactNames6DoF);
+
+  // The Wolf transport and gait contract is a 12-joint quadruped in
+  // LF, LH, RF, RH order. Reject a different model before indexing its state.
+  if (centroidalModelInfo_.actuatedDofNum != 12 ||
+      centroidalModelInfo_.numThreeDofContacts != 4 ||
+      centroidalModelInfo_.numSixDofContacts != 0) {
+    throw std::invalid_argument("Wolf MPC requires 12 actuated joints and four 3-DoF contacts (LF, LH, RF, RH)");
+  }
 }
 
 /******************************************************************************************************/
