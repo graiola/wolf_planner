@@ -43,26 +43,24 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <pinocchio/collision/distance.hpp>
 #endif
 
-#include <urdf_parser/urdf_parser.h>
-
 namespace ocs2 {
 
 /******************************************************************************************************/
 /******************************************************************************************************/
 /******************************************************************************************************/
-PinocchioGeometryInterface::PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface,
+PinocchioGeometryInterface::PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface, const std::string& urdfFile,
                                                        const std::vector<std::pair<size_t, size_t>>& collisionObjectPairs)
     : geometryModelPtr_(new pinocchio::GeometryModel) {
-  buildGeomFromPinocchioInterface(pinocchioInterface, *geometryModelPtr_);
+  buildGeomFromPinocchioInterface(pinocchioInterface, urdfFile, *geometryModelPtr_);
 
   addCollisionObjectPairs(pinocchioInterface, collisionObjectPairs);
 }
 
-PinocchioGeometryInterface::PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface,
+PinocchioGeometryInterface::PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface, const std::string& urdfFile,
                                                        const std::vector<std::pair<std::string, std::string>>& collisionLinkPairs,
                                                        const std::vector<std::pair<size_t, size_t>>& collisionObjectPairs)
     : geometryModelPtr_(new pinocchio::GeometryModel) {
-  buildGeomFromPinocchioInterface(pinocchioInterface, *geometryModelPtr_);
+  buildGeomFromPinocchioInterface(pinocchioInterface, urdfFile, *geometryModelPtr_);
 
   addCollisionObjectPairs(pinocchioInterface, collisionObjectPairs);
   addCollisionLinkPairs(pinocchioInterface, collisionLinkPairs);
@@ -92,19 +90,12 @@ size_t PinocchioGeometryInterface::getNumCollisionPairs() const {
 /******************************************************************************************************/
 
 void PinocchioGeometryInterface::buildGeomFromPinocchioInterface(const PinocchioInterface& pinocchioInterface,
+                                                                 const std::string& urdfFile,
                                                                  pinocchio::GeometryModel& geomModel) {
-  if (!pinocchioInterface.getUrdfModelPtr()) {
-    throw std::runtime_error("The PinocchioInterface passed to PinocchioGeometryInterface(...) does not contain a urdf model!");
-  }
-
-  // TODO: Replace with pinocchio function that uses the ModelInterface directly
-  // As of 19-04-21 there is no buildGeom that takes a ModelInterface, so we deconstruct the modelInterface into a std::stringstream first
-  const std::unique_ptr<const TiXmlDocument> urdfAsXml(urdf::exportURDF(*pinocchioInterface.getUrdfModelPtr()));
-  TiXmlPrinter printer;
-  urdfAsXml->Accept(&printer);
-  const std::stringstream urdfAsStringStream(printer.Str());
-
-  pinocchio::urdf::buildGeom(pinocchioInterface.getModel(), urdfAsStringStream, pinocchio::COLLISION, geomModel);
+  // Pinocchio attaches original-file collision objects through the supplied
+  // model's BODY frames, preserving reduced/locked-joint placements. Reading
+  // the file directly avoids URDFDOM's removed XML-export/TinyXML API.
+  pinocchio::urdf::buildGeom(pinocchioInterface.getModel(), urdfFile, pinocchio::COLLISION, geomModel);
 }
 /******************************************************************************************************/
 /******************************************************************************************************/

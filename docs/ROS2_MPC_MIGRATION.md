@@ -71,12 +71,41 @@ launch files are also provided. The main launch accepts `urdf_file`,
 and `rviz`. An additional parameter file is applied last, allowing deployment
 configuration to override defaults deliberately.
 
+For combined bringup, the coordinated controller's existing entry point accepts
+the optional planner:
+
+```sh
+ros2 launch wolf_controller wolf_controller_bringup.launch.xml \
+  robot_model:=spot robot_name:=spot launch_planner:=true \
+  planner_type:=adaptive planner_autostart:=false use_sim_time:=true
+```
+
+Its `planner_urdf_file`, `planner_task_file`, `planner_reference_file`,
+`planner_gait_file` and `planner_params_file` arguments forward to the planner.
+The planner include owns its namespace outside the controller namespace group;
+both use `robot_name` exactly once. Simulation time reaches both launches and
+the delayed controller spawner retains its namespace/clock after the enclosing
+launch scope exits. Additional planner YAML is still applied last. Normal robot
+descriptions, controller configuration and simulator dependencies remain required
+by that entry point.
+
 The bundled models are examples of the required reduced model. At startup the
 planner checks four point contacts, twelve actuated joints, unique contact names
 and exact agreement between task joint order and the reduced Pinocchio model.
 Use matching generated URDF/configuration and explicit names for a modified
 robot. The message contract does not support arbitrary extra actuators merely
 by resizing an array; the controller can retain arm references separately.
+
+Startup also validates `initialState` and `defaultJointState` against the
+reduced URDF's scalar joint position limits. It rejects non-finite postures,
+invalid limit intervals and values on a different angular branch. The retained
+Spot, A1, Go1 and Aliengo knee postures previously used a positive angle one full
+revolution above the negative, bounded controller coordinate; both task and
+reference files now use the equivalent in-limit angle. Aliengo's four reversed
+hip intervals are ordered as `[-pi, pi]` in this reduced model. That interval
+defines the model's scalar coordinate branch; it is not a certification of
+hardware travel limits. These startup checks do not add joint-limit constraints
+to the SQP problem or replace deployment-specific controller limits.
 
 ### Principal runtime parameters
 
@@ -149,6 +178,18 @@ references use names and include all twelve MPC leg joints. Planned contacts
 use each expected foot name exactly once; duplicates, missing names and
 unknown names do not update the contact command. The controller's contact
 telemetry now also labels its world positions and forces consistently.
+
+WBID applies the planned support flags before assembling the EXT problem.
+Released contacts have exactly zero force bounds, matching their exclusion
+from floating-base dynamics. EXT stance forces retain the existing friction
+constraints without adopting WPG's configured positive minimum or finite force
+caps. WPG continues using its own bounds and gait-generator contacts.
+
+The `wolf_controller/postural` diagnostic message now contains one entry per
+named actuated joint, with every position/velocity/reference/error value mapped
+to that joint's generalized coordinate. For the twelve-joint models it contains
+twelve entries; arms add named entries. Consumers of the old eighteen-entry
+layout must use the message's names. The ROS message definition is unchanged.
 
 Four wrenches, four feet, the base and postural reference form ten WBID channels;
 the planned-contact command is the eleventh required stream. References share
@@ -227,6 +268,15 @@ default/adaptive plugins, launch/configuration/visualization, named controller
 contract, postural/support integration, coordinated manifest and regression
 tests. See [VALIDATION.md](VALIDATION.md) for the completed build/runtime checks.
 
+The native integration gate in
+[tests/ros2_controller](../tests/ros2_controller/README.md) uses the actual
+controller state machine, ROS wrapper and WBID solver with deterministic
+measured inputs. It exercises the normal stand-up path and planned contact
+transitions without a physics plant or hardware interfaces. This is the software
+integration gate; simulated robot behavior and target-machine timing remain the
+deployment gates below. Rebuild the complete coordinated controller chain after
+the trajectory-interface destructor change, which changes its C++ virtual ABI.
+
 Before merging into a robot deployment branch, run these checks on the intended
 ROS distribution, dependency versions and robot configuration:
 
@@ -246,5 +296,13 @@ ROS distribution, dependency versions and robot configuration:
   Portable BLASFEO is the default; architecture-specific tuning requires new
   numerical and timing checks.
 
+The follow-up integration work and evidence are recorded in
+[VALIDATION.md](VALIDATION.md). Native tests include actual deferred launch
+events, all four retained configuration branches, and an optional real
+controller/WBID test in `tests/ros2_controller`.
+
 Perceptive terrain planning, arbitrary contact topology, a newer Pinocchio/Coal
 generation and atomic cross-topic policy transport remain separate changes.
+[PERCEPTIVE_MIGRATION.md](PERCEPTIVE_MIGRATION.md) identifies the exact ROS 1
+terrain dependencies, existing planning defects, minimal ROS 2 boundary and
+acceptance gates. Its exclusion is deliberate until that graph is ported.

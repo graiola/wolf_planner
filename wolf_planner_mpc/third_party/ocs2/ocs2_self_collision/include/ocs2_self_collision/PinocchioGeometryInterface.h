@@ -29,13 +29,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #pragma once
 
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <ocs2_pinocchio_interface/PinocchioInterface.h>
 
 #include <hpp/fcl/collision_data.h>
-
-#include <urdf_model/model.h>
 
 /* Forward declaration of pinocchio geometry types */
 namespace pinocchio {
@@ -50,20 +50,24 @@ class PinocchioGeometryInterface final {
    * Constructor
    *
    * @param [in] pinocchioInterface: pinocchio interface of the robot model
+   * @param [in] urdfFile: Original URDF file containing collision geometry for the model's BODY frames.
+   *                      Reduced models retain locked-joint placements in those frames.
    * @param [in] collisionObjectPairs: List of collision object index pairs
    */
-  PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface,
+  PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface, const std::string& urdfFile,
                              const std::vector<std::pair<size_t, size_t>>& collisionObjectPairs);
 
   /**
    * Constructor
    *
    * @param [in] pinocchioInterface: pinocchio interface of the robot model
+   * @param [in] urdfFile: Original URDF file containing collision geometry for the model's BODY frames.
+   *                      Reduced models retain locked-joint placements in those frames.
    * @param [in] collisionLinkPairs: List of collision link pairs by string name. One link can contain multiple colision objects.
    *                                 In this case, all collision object combinations are added.
    * @param [in] collisionObjectPairs: List of collision object index pairs
    */
-  PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface,
+  PinocchioGeometryInterface(const PinocchioInterface& pinocchioInterface, const std::string& urdfFile,
                              const std::vector<std::pair<std::string, std::string>>& collisionLinkPairs,
                              const std::vector<std::pair<size_t, size_t>>& collisionObjectPairs = std::vector<std::pair<size_t, size_t>>());
 
@@ -86,7 +90,8 @@ class PinocchioGeometryInterface final {
 
  private:
   // Construction helpers
-  void buildGeomFromPinocchioInterface(const PinocchioInterface& pinocchioInterface, pinocchio::GeometryModel& geomModel);
+  void buildGeomFromPinocchioInterface(const PinocchioInterface& pinocchioInterface, const std::string& urdfFile,
+                                      pinocchio::GeometryModel& geomModel);
   void addCollisionObjectPairs(const PinocchioInterface& pinocchioInterface,
                                const std::vector<std::pair<size_t, size_t>>& collisionObjectPairs);
   void addCollisionLinkPairs(const PinocchioInterface& pinocchioInterface,

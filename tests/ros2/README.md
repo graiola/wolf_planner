@@ -41,6 +41,12 @@ The test writes a copy of the Spot task and a generated-model cache inside its b
 
 ## Validation environment used during this port
 
-The native build used an isolated RoboStack Humble SDK on Linux, with `rclcpp` 16.0.23, `tf2` 0.25.24, GCC 14.2 and CMake 4.5. The numerical libraries used Pinocchio 2.7.0, hpp-fcl 2.4.4, Boost 1.83 and Eigen 3.4.1. `wolf_msgs` was generated and built natively with ROSIDL, then both planner plugins and the executable were compiled, linked and installed against that SDK.
+The native build used an isolated RoboStack Humble SDK on Linux, with `rclcpp` 16.0.23, `tf2` 0.25.24, GCC 14.2 and CMake 4.4.5. The numerical libraries used Pinocchio 2.7.0, hpp-fcl 2.4.4, Boost 1.83 and Eigen 3.4.1. `wolf_msgs` was generated and built natively with ROSIDL, then both planner plugins and the executable were compiled, linked and installed against that SDK.
+
+On 2026-11-24 these two cases were rebuilt and rerun against the coherent
+URDFDOM 6 underlay described in [the validation record](../../docs/VALIDATION.md).
+Both passed, in 50.44 seconds total including the default case's first-use
+generated models. The actual-controller/WBID gate is documented separately in
+[tests/ros2_controller](../ros2_controller/README.md).
 
 The execution environment denied network-interface enumeration (`getifaddrs: Operation not permitted`), and a separate-process discovery attempt timed out. The successful smoke tests therefore use native in-process DDS delivery. This restriction is recorded as a limitation, not treated as evidence of network discovery.

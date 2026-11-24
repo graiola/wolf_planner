@@ -22,7 +22,8 @@ generation.
 | `wolf_planner` | ROS 2 node, controller contract, reference publication, launch and robot configurations |
 
 `wolf_planner_perceptive` remains an excluded experiment (`COLCON_IGNORE`). Its
-terrain-perception dependencies and ROS integration require a separate port.
+terrain-perception dependencies and ROS integration require the port described
+in [the perceptive migration audit](docs/PERCEPTIVE_MIGRATION.md).
 The active transport is deliberately restricted to four point contacts and
 twelve actuated leg joints. A1, Aliengo, Go1 and Spot configuration assets are
 retained; model and simulation validation is specific to the tested robots.
@@ -76,6 +77,21 @@ ros2 launch wolf_planner launch_planner.launch.py \
 Use `planner_type:=adaptive` for the adaptive plugin. File arguments can override
 the bundled URDF, `task.info`, `reference.info` and gait definitions.
 
+The coordinated controller branch also supports combined bringup through its
+existing ROS 2 entry point:
+
+```sh
+ros2 launch wolf_controller wolf_controller_bringup.launch.xml \
+  robot_model:=spot robot_name:=spot launch_planner:=true \
+  planner_type:=default planner_autostart:=false use_sim_time:=true
+```
+
+The normal robot descriptions and simulator dependencies must be installed for
+that controller entry point. Planner file overrides use the `planner_` prefix
+there, for example `planner_task_file` and `planner_params_file`. Both nodes use
+the same robot namespace. The default controller-only launch remains available
+with `launch_planner:=false`.
+
 The planner waits for an ACTIVE controller, validates its named joint/contact
 contract, computes a policy, and checks the reference subscribers before
 publishing. Automatic mode selection is disabled by default. With a complete
@@ -100,6 +116,7 @@ Commands are relative to the robot namespace: `wolf_planner/twist`
 - [MPC audit and extraction decisions](docs/MPC_AUDIT.md)
 - [ROS 2 migration, interfaces and simulation checks](docs/ROS2_MPC_MIGRATION.md)
 - [Reproducible validation and recorded results](docs/VALIDATION.md)
+- [Perceptive dependency migration and remaining algorithm fixes](docs/PERCEPTIVE_MIGRATION.md)
 - [Numerical backend, dependency versions and source provenance](wolf_planner_mpc/README.md)
 
 Successful numerical and native-package tests do not establish a robot's

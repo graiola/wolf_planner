@@ -108,16 +108,16 @@ initialState
    ;; Leg Joint Positions: [LF, LH, RF, RH] ;;
    (12,0) 0.111867    ; lf_haa_joint
    (13,0) 0.679737    ; lf_hfe_joint
-   (14,0) 4.9998      ; lf_kfe_joint
+   (14,0) -1.28338530718      ; lf_kfe_joint
    (15,0) 0.127203    ; lh_haa_joint
    (16,0) 0.599766    ; lh_hfe_joint
-   (17,0) 5.01177     ; lh_kfe_joint
+   (17,0) -1.27141530718     ; lh_kfe_joint
    (18,0) -0.102892   ; rf_haa_joint
    (19,0) 0.679507    ; rf_hfe_joint
-   (20,0) 4.99156     ; rf_kfe_joint
+   (20,0) -1.29162530718     ; rf_kfe_joint
    (21,0) -0.116068   ; rh_haa_joint
    (22,0) 0.611145    ; rh_hfe_joint
-   (23,0) 5.00105     ; rh_kfe_joint
+   (23,0) -1.28213530718     ; rh_kfe_joint
 }
 
 ; standard state weight matrix

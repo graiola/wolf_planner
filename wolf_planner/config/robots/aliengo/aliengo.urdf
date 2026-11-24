@@ -154,7 +154,7 @@
     <child link="rf_upperleg"/>
     <axis xyz="0 1 0"/>
     <dynamics damping="0" friction="0"/>
-    <limit effort="44" lower="3.141592653589793" upper="-3.141592653589793" velocity="20"/>
+    <limit effort="44" lower="-3.141592653589793" upper="3.141592653589793" velocity="20"/>
   </joint>
   <link name="rf_upperleg">
     <visual>
@@ -276,7 +276,7 @@
     <child link="lf_upperleg"/>
     <axis xyz="0 1 0"/>
     <dynamics damping="0" friction="0"/>
-    <limit effort="44" lower="3.141592653589793" upper="-3.141592653589793" velocity="20"/>
+    <limit effort="44" lower="-3.141592653589793" upper="3.141592653589793" velocity="20"/>
   </joint>
   <link name="lf_upperleg">
     <visual>
@@ -398,7 +398,7 @@
     <child link="rh_upperleg"/>
     <axis xyz="0 1 0"/>
     <dynamics damping="0" friction="0"/>
-    <limit effort="44" lower="3.141592653589793" upper="-3.141592653589793" velocity="20"/>
+    <limit effort="44" lower="-3.141592653589793" upper="3.141592653589793" velocity="20"/>
   </joint>
   <link name="rh_upperleg">
     <visual>
@@ -520,7 +520,7 @@
     <child link="lh_upperleg"/>
     <axis xyz="0 1 0"/>
     <dynamics damping="0" friction="0"/>
-    <limit effort="44" lower="3.141592653589793" upper="-3.141592653589793" velocity="20"/>
+    <limit effort="44" lower="-3.141592653589793" upper="3.141592653589793" velocity="20"/>
   </joint>
   <link name="lh_upperleg">
     <visual>

@@ -8,6 +8,7 @@
 #include <wolf_planner_adaptive/AdaptivePlannerPreComputation.h>
 #include <ocs2_sqp/SqpSolver.h>
 #include <ocs2_core/PreComputation.h>
+#include <boost/property_tree/info_parser.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,65 @@ std::string readText(const std::filesystem::path& path) {
   std::ifstream input(path);
   if (!input) throw std::runtime_error("Cannot read " + path.string());
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// Exercise the production configuration path without generating dynamics or
+// running a solver for every retained robot asset.
+class ConfigurationModel final : public wolf_planner::LeggedInterface {
+ public:
+  using LeggedInterface::LeggedInterface;
+  using LeggedInterface::setupModel;
+};
+
+void checkConfigurations(const std::filesystem::path& robots, const std::filesystem::path& scratch) {
+  const auto rejected = [](const std::string& task, const std::string& urdf,
+      const std::string& reference, const std::string& diagnostic) {
+    try {
+      ConfigurationModel model(task, urdf, reference, false);
+      model.setupModel(task, urdf, reference, false);
+    } catch (const std::invalid_argument& error) {
+      require(std::string(error.what()).find(diagnostic) != std::string::npos,
+          "Rejected configuration without identifying the invalid setting");
+      return;
+    }
+    throw std::runtime_error("Invalid joint configuration was accepted");
+  };
+
+  for (const std::string robot : {"a1", "aliengo", "go1", "spot"}) {
+    const auto directory = robots / robot;
+    const auto task = (directory / "task.info").string();
+    const auto urdf = (directory / (robot + ".urdf")).string();
+    const auto reference = (directory / "reference.info").string();
+    ConfigurationModel model(task, urdf, reference, false);
+    model.setupModel(task, urdf, reference, false);
+    require(model.getInitialState().size() == 24 && model.getInitialState().allFinite(),
+        "Retained robot configuration has no usable initial state");
+
+    // A full revolution leaves forward kinematics unchanged but must never be
+    // accepted as a nominal target for these bounded revolute knees.
+    boost::property_tree::ptree referenceTree, taskTree;
+    boost::property_tree::read_info(reference, referenceTree);
+    boost::property_tree::read_info(task, taskTree);
+    const double wrappedKnee = model.getInitialState()(14) + 2.0 * std::acos(-1.0);
+    referenceTree.put("defaultJointState.(2,0)", wrappedKnee);
+    taskTree.put("initialState.(14,0)", wrappedKnee);
+    const auto invalidReference = (scratch / (robot + "_reference.info")).string();
+    const auto invalidTask = (scratch / (robot + "_task.info")).string();
+    boost::property_tree::write_info(invalidReference, referenceTree);
+    boost::property_tree::write_info(invalidTask, taskTree);
+    rejected(task, urdf, invalidReference, "reference.info defaultJointState: lf_kfe_joint");
+    rejected(invalidTask, urdf, reference, "task.info initialState: lf_kfe_joint");
+  }
+
+  const auto spot = robots / "spot";
+  auto invalidUrdf = readText(spot / "spot.urdf");
+  invalidUrdf = std::regex_replace(invalidUrdf,
+      std::regex("lower=\"[^\"]+\" upper=\"[^\"]+\""),
+      "lower=\"1\" upper=\"-1\"", std::regex_constants::format_first_only);
+  const auto invalidUrdfPath = (scratch / "invalid_limits.urdf").string();
+  { std::ofstream output(invalidUrdfPath); output << invalidUrdf; }
+  rejected((spot / "task.info").string(), invalidUrdfPath, (spot / "reference.info").string(),
+      "Invalid URDF position limits for lf_haa_joint");
 }
 
 void checkAdaptivePlane(wolf_planner::LeggedInterface& model,
@@ -143,12 +203,22 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
 }
 
 int main(int argc, char** argv) {
-  if (argc != 2) { std::cerr << "Usage: wolf_planner_model_test ROBOT_CONFIG_DIRECTORY\n"; return 2; }
+  const bool configurationOnly = argc == 3 && std::string(argv[1]) == "--configuration";
+  if (argc != 2 && !configurationOnly) {
+    std::cerr << "Usage: wolf_planner_model_test ROBOT_CONFIG_DIRECTORY\n"
+              << "       wolf_planner_model_test --configuration ROBOTS_DIRECTORY\n";
+    return 2;
+  }
   try {
-    const std::filesystem::path config(argv[1]);
     const auto scratch = std::filesystem::temp_directory_path() / ("wolf_model_regression_" + std::to_string(getpid()));
     std::filesystem::create_directories(scratch);
     struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); } } cleanup{scratch};
+    if (configurationOnly) {
+      checkConfigurations(argv[2], scratch);
+      std::cout << "PASS: all four robot configurations, initial/default joint branches, invalid URDF limits\n";
+      return 0;
+    }
+    const std::filesystem::path config(argv[1]);
     auto taskText = readText(config / "task.info");
     taskText = std::regex_replace(taskText, std::regex("modelFolderCppAd[^\\r\\n]*"), "modelFolderCppAd " + scratch.string());
     taskText = std::regex_replace(taskText, std::regex("verboseCppAd[^\\r\\n]*"), "verboseCppAd false");

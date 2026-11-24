@@ -1397,7 +1397,9 @@
     {
       "path": "ocs2_self_collision/include/ocs2_self_collision/PinocchioGeometryInterface.h",
       "upstream_path": "ocs2_pinocchio/ocs2_self_collision/include/ocs2_self_collision/PinocchioGeometryInterface.h",
-      "sha256": "cf96d35b599c8baa80a7f50cfeebd1e8369b95ab52b3505147d915f750e09401"
+      "sha256": "cf96d35b599c8baa80a7f50cfeebd1e8369b95ab52b3505147d915f750e09401",
+      "patched_sha256": "ec216b685951f321280372cfa138a908b68fca71d604de5e2581a3d263d03682",
+      "patch": "patches/0003-original-urdf-collision-geometry.patch"
     },
     {
       "path": "ocs2_self_collision/include/ocs2_self_collision/SelfCollision.h",
@@ -1423,8 +1425,11 @@
       "path": "ocs2_self_collision/src/PinocchioGeometryInterface.cpp",
       "upstream_path": "ocs2_pinocchio/ocs2_self_collision/src/PinocchioGeometryInterface.cpp",
       "sha256": "17f182046fb47d35d326b0a1ed550515c88f14745be16cc941dc6063d5f9cb1b",
-      "patched_sha256": "59722458a692d03c237db9c944aa64522bf008b8dd6c968a38629a22e17c6473",
-      "patch": "patches/0001-pinocchio-distance-header-compat.patch"
+      "patched_sha256": "17fa3b9773f782c0d711e9a5b8633cd66eb04c4b8670b5509c24d86ca20668d2",
+      "patches": [
+        "patches/0001-pinocchio-distance-header-compat.patch",
+        "patches/0003-original-urdf-collision-geometry.patch"
+      ]
     },
     {
       "path": "ocs2_self_collision/src/SelfCollision.cpp",
@@ -4287,6 +4292,11 @@
       "path": "patches/0002-gauss-newton-sparse-row-bounds.patch",
       "sha256": "7d8885fac4c12eadb6ae6323a7edc3da51e21344b04546579699a29b39d68bbc",
       "reason": "Bound the sparse Gauss-Newton row scan before accessing its next element; preserve intended arithmetic while preventing the final-entry out-of-bounds read."
+    },
+    {
+      "path": "patches/0003-original-urdf-collision-geometry.patch",
+      "sha256": "3c836a91e55704e584704b1329ddb3e1765fd84faf93cd62ca7eeb10fbb24687",
+      "reason": "Build collision geometry directly from the original URDF file using Pinocchio BODY frames; remove the obsolete URDFDOM XML-export/TinyXML dependency while preserving reduced-model locked-joint placement."
     }
   ]
 }

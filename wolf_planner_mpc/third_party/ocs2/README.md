@@ -23,7 +23,24 @@ the patched hash and patch-file hash.
 row scan before reading its next element. The upstream loop read one element
 past the final nonzero while constructing the Gauss-Newton Hessian. The fix
 preserves the intended arithmetic and is covered by generated single-row and
-multi-row residual tests against explicit Jacobian products. These are the only
-two modified copied files; the manifest records both original and patched hashes.
+multi-row residual tests against explicit Jacobian products.
+
+`patches/0003-original-urdf-collision-geometry.patch` passes the original URDF
+filename to Pinocchio's public geometry parser. Both geometry constructors now
+require that filename immediately after the Pinocchio interface. This removes
+the URDFDOM XML-export/TinyXML round trip, which is unavailable in URDFDOM 6,
+and the requirement for a stored URDF tree. `LeggedInterface` supplies the same
+original file used to construct the robot model. Pinocchio attaches collision
+objects through that model's BODY frames: reduced models retain the transform
+of each locked joint there. The robotics regression checks full and reduced
+models against analytic sphere distances at nonzero locked and active joint
+angles, including multiple collision objects on a named link and index-based
+pairs. The parser still needs the original file and any referenced mesh assets
+when the interface is constructed.
+
+Apply patches in the listed order. These patches modify three copied files:
+`CppAdInterface.cpp` and `PinocchioGeometryInterface.{h,cpp}`. The manifest
+preserves every original hash, records each modified file's final hash, and
+lists the ordered patch chain when more than one patch changes the same file.
 
 Build and packaging files are Wolf-owned and live outside the snapshot.

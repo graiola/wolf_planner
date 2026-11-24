@@ -35,7 +35,36 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
+#include <cmath>
+#include <sstream>
+
 namespace wolf_planner {
+namespace {
+
+void validateJointPositions(const pinocchio::Model& model, const vector_t& positions, const char* setting) {
+  if (positions.size() != model.nq - 6 || !positions.allFinite()) {
+    throw std::invalid_argument(std::string(setting) + " must contain one finite position per actuated joint");
+  }
+  for (pinocchio::JointIndex index = 1; index < model.njoints; ++index) {
+    const auto coordinate = model.joints[index].idx_q();
+    if (coordinate < 6) continue;
+    const scalar_t lower = model.lowerPositionLimit[coordinate];
+    const scalar_t upper = model.upperPositionLimit[coordinate];
+    const scalar_t position = positions[coordinate - 6];
+    if (!std::isfinite(lower) || !std::isfinite(upper) || lower > upper) {
+      throw std::invalid_argument("Invalid URDF position limits for " + model.names[index]);
+    }
+    if (position < lower || position > upper) {
+      std::ostringstream error;
+      error << setting << ": " << model.names[index] << "=" << position
+            << " is outside URDF position limits [" << lower << ", " << upper << "]";
+      throw std::invalid_argument(error.str());
+    }
+  }
+}
+
+}  // namespace
+
 LeggedInterface::LeggedInterface(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
                                  bool useHardFrictionConeConstraint)
     : useHardFrictionConeConstraint_(useHardFrictionConeConstraint) {
@@ -85,10 +114,6 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
 
   setupModel(taskFile, urdfFile, referenceFile, verbose);
 
-  // Initial state
-  initialState_.setZero(centroidalModelInfo_.stateDim);
-  loadData::loadEigenMatrix(taskFile, "initialState", initialState_);
-
   setupReferenceManager(taskFile, urdfFile, referenceFile, verbose);
 
   // Optimal control problem
@@ -124,7 +149,7 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
   }
 
   // Self-collision avoidance constraint
-  problemPtr_->stateSoftConstraintPtr->add("selfCollision", getSelfCollisionConstraint(*pinocchioInterfacePtr_, taskFile, "selfCollision", verbose));
+  problemPtr_->stateSoftConstraintPtr->add("selfCollision", getSelfCollisionConstraint(*pinocchioInterfacePtr_, urdfFile, taskFile, "selfCollision", verbose));
 
   setupPreComputation(taskFile, urdfFile, referenceFile, verbose);
 
@@ -162,11 +187,16 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
     throw std::invalid_argument("task.info model_settings.jointNames must follow the reduced Pinocchio coordinate order");
   }
 
+  // Keep the configured posture on the same bounded coordinate branch as the
+  // controller. Equivalent angles separated by 2*pi have identical kinematics
+  // but a different quadratic tracking error and postural command.
+  const auto defaultJoints = centroidal_model::loadDefaultJointState(model.nq - 6, referenceFile);
+  validateJointPositions(model, defaultJoints, "reference.info defaultJointState");
+
   // CentroidalModelInfo
   centroidalModelInfo_ = centroidal_model::createCentroidalModelInfo(
       *pinocchioInterfacePtr_, centroidal_model::loadCentroidalType(taskFile),
-      centroidal_model::loadDefaultJointState(pinocchioInterfacePtr_->getModel().nq - 6, referenceFile), modelSettings_.contactNames3DoF,
-      modelSettings_.contactNames6DoF);
+      defaultJoints, modelSettings_.contactNames3DoF, modelSettings_.contactNames6DoF);
 
   // The Wolf transport and gait contract is a 12-joint quadruped in
   // LF, LH, RF, RH order. Reject a different model before indexing its state.
@@ -175,6 +205,13 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
       centroidalModelInfo_.numSixDofContacts != 0) {
     throw std::invalid_argument("Wolf MPC requires 12 actuated joints and four 3-DoF contacts (LF, LH, RF, RH)");
   }
+
+  initialState_.setZero(centroidalModelInfo_.stateDim);
+  loadData::loadEigenMatrix(taskFile, "initialState", initialState_);
+  if (!initialState_.allFinite()) {
+    throw std::invalid_argument("task.info initialState must be finite");
+  }
+  validateJointPositions(model, initialState_.tail(centroidalModelInfo_.actuatedDofNum), "task.info initialState");
 }
 
 /******************************************************************************************************/
@@ -361,7 +398,8 @@ std::unique_ptr<StateInputConstraint> LeggedInterface::getZeroVelocityConstraint
 /******************************************************************************************************/
 /******************************************************************************************************/
 std::unique_ptr<StateCost> LeggedInterface::getSelfCollisionConstraint(const PinocchioInterface& pinocchioInterface,
-                                                                       const std::string& taskFile, const std::string& prefix,
+                                                                       const std::string& urdfFile, const std::string& taskFile,
+                                                                       const std::string& prefix,
                                                                        bool verbose) {
   std::vector<std::pair<size_t, size_t>> collisionObjectPairs;
   std::vector<std::pair<std::string, std::string>> collisionLinkPairs;
@@ -381,7 +419,7 @@ std::unique_ptr<StateCost> LeggedInterface::getSelfCollisionConstraint(const Pin
   loadData::loadStdVectorOfPair(taskFile, prefix + ".collisionObjectPairs", collisionObjectPairs, verbose);
   loadData::loadStdVectorOfPair(taskFile, prefix + ".collisionLinkPairs", collisionLinkPairs, verbose);
 
-  geometryInterfacePtr_ = std::make_unique<PinocchioGeometryInterface>(pinocchioInterface, collisionLinkPairs, collisionObjectPairs);
+  geometryInterfacePtr_ = std::make_unique<PinocchioGeometryInterface>(pinocchioInterface, urdfFile, collisionLinkPairs, collisionObjectPairs);
   if (verbose) {
     std::cerr << " #### =============================================================================\n";
     const size_t numCollisionPairs = geometryInterfacePtr_->getNumCollisionPairs();

@@ -42,5 +42,8 @@ if(WOLF_PLANNER_TEST_MODEL)
   target_link_libraries(wolf_planner_model_test PRIVATE wolf_planner_mpc::mpc)
   add_test(NAME wolf_planner_model COMMAND wolf_planner_model_test
     ${WOLF_ROOT}/wolf_planner/config/robots/spot)
+  add_test(NAME wolf_planner_configuration COMMAND wolf_planner_model_test
+    --configuration ${WOLF_ROOT}/wolf_planner/config/robots)
   set_tests_properties(wolf_planner_model PROPERTIES TIMEOUT 300)
+  set_tests_properties(wolf_planner_configuration PROPERTIES TIMEOUT 30)
 endif()
