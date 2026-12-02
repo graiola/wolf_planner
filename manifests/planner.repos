@@ -8,11 +8,11 @@ repositories:
   planner/wolf_planner:
     type: git
     url: https://github.com/graiola/wolf_planner.git
-    version: 662df57bcc43b1eca368bd6c93ea426da4bf66ef
+    version: 5bf4bd3d726495ca1686c77326461e2d65f53f2f
   planner/wolf_controller:
     type: git
     url: https://github.com/graiola/wolf_controller.git
-    version: dedbb3f15d3ee948129797c8aff3f8fa824fca86
+    version: c85d776cc7bc3473e5e6060bf5bc39e86ad0a724
   planner/wolf_controller_core:
     type: git
     url: https://github.com/graiola/wolf_controller_core.git
@@ -20,7 +20,7 @@ repositories:
   planner/wolf_controller_utils:
     type: git
     url: https://github.com/graiola/wolf_controller_utils.git
-    version: de07b22ec1d4c0723dda7edd57590e7339f68ff0
+    version: 5a843dfba975936e74e8bcb6b511bc539e25814c
   planner/wolf_wbid:
     type: git
     url: https://github.com/graiola/wolf_wbid.git
@@ -36,4 +36,4 @@ repositories:
   planner/wolf-setup:
     type: git
     url: https://github.com/graiola/wolf-setup.git
-    version: 243de6c929f047fca1ef0811c92321924fbb2d3d
+    version: cee40bb7a5d3ba91bcb6ca555ab2fa03ae6759e1
