@@ -20,7 +20,7 @@ repositories:
   planner/wolf_controller_utils:
     type: git
     url: https://github.com/graiola/wolf_controller_utils.git
-    version: 5a843dfba975936e74e8bcb6b511bc539e25814c
+    version: 0aaaf772844738bdd754c1ccb2b498824480ceb2
   planner/wolf_wbid:
     type: git
     url: https://github.com/graiola/wolf_wbid.git
