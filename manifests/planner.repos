@@ -1,37 +1,38 @@
 # Import with: vcs import src < manifests/planner.repos
-# For a clean workspace. Reuse/move existing Wolf packages instead of importing
-# duplicate packages alongside a Tactix source/nav2 checkout.
-# Companion revisions are pinned; this repository uses its migration branch.
+# For a clean workspace. Reuse/move existing WoLF checkouts instead of importing
+# duplicate packages alongside a Tactix managed workspace.
+# Every revision is immutable. The planner entry selects the validated source
+# commit before this manifest-only coordination commit; runtime code is identical.
 repositories:
   planner/wolf_planner:
     type: git
     url: https://github.com/graiola/wolf_planner.git
-    version: feat/ros2-embedded-mpc
+    version: 3e08275aace0f9361bdac53ca35499c30f01c9a6
   planner/wolf_controller:
     type: git
     url: https://github.com/graiola/wolf_controller.git
-    version: eb741bab55cb3c6d13c17642510f401918adf8e4
+    version: ff409fd46cd1126eb93442d8fce94ba49c9ad1c1
   planner/wolf_controller_core:
     type: git
     url: https://github.com/graiola/wolf_controller_core.git
-    version: 2ee1abfde43a4c4270114d5b407661d0ddf02fc3
+    version: ba7f779ac010a4cb8fb83e7842511d87246e70b1
   planner/wolf_controller_utils:
     type: git
     url: https://github.com/graiola/wolf_controller_utils.git
-    version: a3aca4c994e2278d9865151eaabf75a2a81352cf
+    version: de07b22ec1d4c0723dda7edd57590e7339f68ff0
   planner/wolf_wbid:
     type: git
     url: https://github.com/graiola/wolf_wbid.git
-    version: b98bcca1c0dcf97dc990502672f486ee4c7c100e
+    version: 9fadd7fc1222c26470ba78779b43688afc589c7a
   planner/wolf_msgs:
     type: git
     url: https://github.com/graiola/wolf_msgs.git
-    version: 6649e37002b28fd020bd16f92337657dc62f2116
+    version: 1a22287d3a3741c676ce62e3e61e10f90fdb2870
   planner/wolf_estimation:
     type: git
     url: https://github.com/graiola/wolf_estimation.git
-    version: 8525a191dd189629f23b0042372ac4606760631f
+    version: 565f7714bc3696dec378fe47d9776f7c256f6e7c
   planner/wolf-setup:
     type: git
     url: https://github.com/graiola/wolf-setup.git
-    version: 895af2e3db1259d82fb8280f101254f25623feb1
+    version: 8a034f31a87eb17b84813329d5cce0c428fb62f1
