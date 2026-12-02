@@ -26,8 +26,8 @@ The inactive ROS 1 perceptive experiment has been removed.
 a future ROS 2 terrain adapter; no terrain package is part of the supported
 dependency graph.
 The active transport is deliberately restricted to four point contacts and
-twelve actuated leg joints. A1, Aliengo, Go1 and Spot configuration assets are
-retained; model and simulation validation is specific to the tested robots.
+twelve actuated leg joints. A1, Aliengo, Go1, Spot and Vision60 tuning is
+available; model and simulation validation is specific to the tested inputs.
 
 ## Install and launch the paired stack
 
@@ -51,7 +51,9 @@ new shell. `wolf-setup` documents offline dependency caches, custom numerical
 prefixes and the explicit `--controller-only` installation option.
 
 The robot's existing launch starts its simulator/controller and planner together.
-Use `go1_description controller.launch.xml robot_name:=go1` for Go1. Both paired launches default
+Use `go1_description controller.launch.xml robot_name:=go1` for Go1 or
+`vision60_description controller.launch.xml robot_name:=vision60` for Vision60.
+All three paired launches default
 to `launch_planner:=true` and `planner_autostart:=true`; the same defaults apply to
 `wolf_controller wolf_controller_bringup.launch.xml`. The description adapter
 generates the planner model from the selected robot xacro, including its sensor
@@ -82,29 +84,36 @@ ros2 service call /spot/wolf_controller/set_control_mode \
 
 Planner file overrides use the `planner_` prefix in the controller entry point,
 for example `planner_task_file` and `planner_params_file`. A robot with a modified
-model or extra actuators needs matching description-owned configuration; the
+model or extra actuators needs matching model-specific tuning; the
 current planner transport supports twelve leg joints and four point contacts.
 
 ## Vision60 and Tactix
 
-The Vision60 description package owns its actual model and planner tuning.
-Tactix uses its existing `vision60_description control.launch.py` entry point,
-which starts the controller and planner together by default. Tactix supplies the
-namespace, simulator and description arguments; no separate planner process
-command is needed. The private description is supplied through the authorized
-managed source graph and is not downloaded by the public standalone setup.
+Vision60 follows the same ownership and launch conventions as Spot and Go1.
+`vision60_description`, inside `wolf_descriptions`, owns the model, semantic
+description and controller/Nav2 parameters. It reuses `wolf_description_utils`
+and `sensors_description`. The MPC tuning lives here in
+[`wolf_planner/config/robots/vision60`](wolf_planner/config/robots/vision60).
+
+Use the normal paired `vision60_description controller.launch.xml` entry point.
+Tactix supplies its namespace, simulator and description arguments through the
+managed composition; no separate planner process command or Vision60 repository
+is needed. Controller and planner retain their own implementation and lifecycle.
 
 The description adapter supplies a generated URDF with no simulator/control
 plugins, and selects the shared planner launch with:
 
 ```text
-robot_model:=vision60 config_package:=vision60_description
-config_directory:=config/planner planning_frame:=world
+robot_model:=vision60 config_package:=wolf_planner
+config_directory:=config/robots/vision60 planning_frame:=world
 allow_goal_commands:=false velocity_gait:=trot idle_gait:=stance autostart:=true
 ```
 
-This separation keeps robot assets and simulation parameters with their owner;
-`wolf_planner` does not duplicate or relabel another robot's dynamics.
+The paired controller entry point exposes these configuration selections as
+`planner_config_package` and `planner_config_directory`. The common description
+exporter supplies `urdf_file`; there is no generated Vision60 URDF in the planner
+configuration directory. This keeps robot assets and simulation parameters with
+their owner while giving all robot MPC tuning the same package layout.
 The managed export retains the physical sensor payload and its inertias, so
 the planner and controlled plant use the same 49.91 kg model. The explicit
 sensorless export is a separate standalone configuration.
@@ -122,17 +131,20 @@ MPC activation still requires the complete named reference contract. Arm control
 is outside the current twelve-leg-joint transport and remains future work.
 
 Tactix C2 owns its managed workspace through the `nav2:ugv_ros2` provider
-manifest: WoLF repositories live below `source/planner/`, while robot descriptions
-remain below `source/nav2/`. Its source sync assembles both roots into one
-workspace. Continue using that managed workflow; a second import or planner
-workspace would duplicate the same packages.
+manifest. Its recursive WoLF checkout lives at `source/nav2/wolf` and contains
+the controller, planner and descriptions selected by the same meta revision.
+C2 stages those packages into its one provider workspace. Continue using that
+managed workflow; separately importing a planner or Vision60 checkout would
+duplicate package ownership.
 
 Vision60 tuning is a simulation candidate based on its description/SRDF. Both
 planners pass the native Jazzy integration gates with the managed 49.91 kg model,
 actual controller/WBID and selected-command gait transitions. The eleven-stream
 receiver matrix also passes with immediate rearm and fresh-reference adoption.
-See the [current validation record](docs/ROS2_ONLY_VALIDATION.md) for exact scope
-and model identity. Whole-system Tactix/Harmonic plant behavior and target timing
+Those [baseline integration results](docs/ROS2_ONLY_VALIDATION.md) retain their
+original source and model identity. The
+[consolidation record](docs/VISION60_CONSOLIDATION.md) covers the moved tuning
+and generated models. Whole-system Tactix/Harmonic plant behavior and target timing
 remain separate acceptance gates; deterministic measured-state fixtures do not
 establish physical walking stability or hardware readiness.
 
@@ -187,9 +199,18 @@ ros2 launch wolf_planner launch_planner.launch.py \
 ```
 
 Standalone launch defaults remain conservative: `autostart:=false` and the
-explicit developer goal/gait interfaces are available. For Vision60, its
-`planner.launch.py` adapter supplies the matching description-owned files and
-also defaults to `planner_autostart:=false` when launched directly. File arguments
+explicit developer goal/gait interfaces are available. To export the matching
+Vision60 model for an already running controller, use the common description
+adapter with the same sensor selection and namespace:
+
+```sh
+ros2 launch wolf_description_utils planner.launch.py \
+  robot_model:=vision60 robot_name:=vision60 sensors:=true period:=0.004 \
+  autostart:=false
+```
+
+This advanced launch creates only the planner and defaults to no automatic MPC
+admission. File arguments
 can override `task.info`, `reference.info`, gait definitions and additional ROS
 parameters. Direct goal/gait commands use `wolf_planner/goal`
 (`geometry_msgs/msg/PoseStamped`) and `wolf_planner/gait` (`std_msgs/msg/String`);
@@ -202,7 +223,8 @@ disable those subscriptions and consume only the controller-selected
 - [MPC audit and extraction decisions](docs/MPC_AUDIT.md)
 - [ROS 2 migration, interfaces and simulation checks](docs/ROS2_MPC_MIGRATION.md)
 - [Paired deployment environment and generated-model checks](docs/PAIRED_DEPLOYMENT_VALIDATION.md)
-- [Current ROS 2-only validation and qualification boundary](docs/ROS2_ONLY_VALIDATION.md)
+- [Vision60 configuration consolidation and model checks](docs/VISION60_CONSOLIDATION.md)
+- [Baseline ROS 2-only validation and qualification boundary](docs/ROS2_ONLY_VALIDATION.md)
 - [Historical embedded SQP validation](docs/VALIDATION.md)
 - [Perceptive dependency migration and remaining algorithm fixes](docs/PERCEPTIVE_MIGRATION.md)
 - [Numerical backend, dependency versions and source provenance](wolf_planner_mpc/README.md)

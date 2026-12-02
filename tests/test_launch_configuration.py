@@ -20,21 +20,21 @@ class ConfigurationTests(unittest.TestCase):
         self.urdf = self.share / "generated.urdf"
         self.urdf.write_text('<robot name="example"/>\n')
 
-    def test_description_owned_assets_and_generated_model(self):
+    def test_external_assets_and_generated_model(self):
         result = resolve_robot_files(
-            self.share, "vision60", "config/planner", {"urdf_file": str(self.urdf)}
+            self.share, "custom", "config/planner", {"urdf_file": str(self.urdf)}
         )
         self.assertEqual(result["urdf_file"], str(self.urdf))
         self.assertEqual(result["task_file"], str(self.assets / "task.info"))
 
     def test_missing_model_has_actionable_diagnostic(self):
         with self.assertRaisesRegex(ValueError, "urdf_file.*Install the robot configuration"):
-            resolve_robot_files(self.share, "vision60", "config/planner")
+            resolve_robot_files(self.share, "custom", "config/planner")
 
     def test_partial_configuration_is_rejected(self):
         (self.assets / "gait.info").unlink()
         with self.assertRaisesRegex(ValueError, "gait_file"):
-            resolve_robot_files(self.share, "vision60", "config/planner", {"urdf_file": str(self.urdf)})
+            resolve_robot_files(self.share, "custom", "config/planner", {"urdf_file": str(self.urdf)})
 
     def test_model_and_package_relative_directory_cannot_escape(self):
         for model, directory in (("../robot", ""), ("spot", "../planner"), ("spot", "/tmp/planner")):
@@ -46,6 +46,17 @@ class ConfigurationTests(unittest.TestCase):
         for model in ("spot", "a1", "aliengo", "go1"):
             with self.subTest(model=model):
                 self.assertEqual(len(resolve_robot_files(share, model)), 4)
+
+    def test_vision60_tuning_uses_the_description_generated_model(self):
+        share = Path(__file__).resolve().parents[1] / "wolf_planner"
+        with self.assertRaisesRegex(ValueError, "urdf_file"):
+            resolve_robot_files(share, "vision60")
+        result = resolve_robot_files(share, "vision60", overrides={"urdf_file": str(self.urdf)})
+        self.assertEqual(result["urdf_file"], str(self.urdf))
+        for parameter, name in (("task_file", "task.info"), ("reference_file", "reference.info"),
+                                ("gait_file", "gait.info")):
+            with self.subTest(parameter=parameter):
+                self.assertEqual(result[parameter], str(share / "config" / "robots" / "vision60" / name))
 
     def test_flags_reject_typographical_errors(self):
         self.assertTrue(boolean("TRUE", "autostart"))

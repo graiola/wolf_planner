@@ -7,6 +7,11 @@ development. This follow-up changes deployment packaging and guidance; the
 licensed numerical solver and previously qualified controller behavior are
 unchanged.
 
+This record retains the paired-deployment inputs and results. The subsequent
+[Vision60 consolidation](VISION60_CONSOLIDATION.md) moves its tuning into this
+repository and uses the common description exporter; its checks are recorded
+separately rather than changing the scope of the results below.
+
 ## Numerical environment hook
 
 `WOLF_PLANNER_MPC_NUMERICAL_PREFIX` names the coherent numerical installation.

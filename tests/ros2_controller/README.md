@@ -101,14 +101,14 @@ old mixed-prefix recipe is not the supported build procedure.
 ### Description-owned robot models
 
 The default CTests use the bundled Spot fixture. The same executables can test
-a description-owned model without copying private assets into this repository:
+a description-owned model without copying generated assets into this repository:
 
 ```sh
 build/ros2-controller/wolf_planner_controller_smoke default \
   --robot-config /path/to/vision60 \
   --controller-urdf /path/to/vision60-controller.urdf \
   --srdf /path/to/vision60.srdf \
-  --controller-params /path/to/vision60_description/params/ros2_control.yaml
+  --controller-params /path/to/generated/vision60_params.ros2.yaml
 ```
 
 The robot configuration directory contains `<directory-name>.urdf`, `task.info`,
@@ -120,6 +120,12 @@ and the controller model supplies contact names in its canonical contract order.
 Custom models require all three companion paths so a missing input cannot
 silently reuse Spot semantics. Run `adaptive` as well as `default`; the
 receiver-only executable accepts the same model options without a plugin name.
+
+For consolidated Vision60, stage the INFO files from
+`wolf_planner/config/robots/vision60` beside the actual generated model. Pass
+the resolved controller YAML produced by the common description helper; its
+source `vision60_description/params/vision60_params.ros2.yaml` contains launch
+placeholders and is not a ready-to-run fixture parameter file.
 
 The custom controller YAML supplies the real gains and task types. Fixture
 overrides select deterministic measured position/orientation, disable reflexes,

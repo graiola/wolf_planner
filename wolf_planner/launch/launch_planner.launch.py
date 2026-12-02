@@ -61,7 +61,7 @@ def _launch(context):
 def generate_launch_description():
     arguments = {
         "robot_name": ("", "Robot namespace; must match the controller namespace"),
-        "robot_model": ("spot", "Bundled configuration: spot, a1, aliengo or go1"),
+        "robot_model": ("spot", "Robot configuration: spot, a1, aliengo, go1 or vision60; Vision60 requires its generated URDF"),
         "config_package": ("wolf_planner", "Package owning robot planner configuration"),
         "config_directory": ("", "Package-relative configuration directory; default config/robots/<model>"),
         "planner_type": ("default", "default or adaptive"),

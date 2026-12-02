@@ -10,6 +10,11 @@ The subsequent paired-install/launch refinement has its own focused
 The results below remain the modernization baseline; they are not rerun or
 relabeled by that packaging-only follow-up.
 
+Vision60's later move into the shared description/configuration layout is
+recorded in [the consolidation checks](VISION60_CONSOLIDATION.md). References
+below to its then-separate description repository and configuration ownership
+identify the original tested inputs; they do not prescribe the current layout.
+
 ## Tested environment
 
 The native build uses the official RoboStack Jazzy and conda-forge packages on

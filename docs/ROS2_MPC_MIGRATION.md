@@ -28,11 +28,12 @@ Normal standalone installation uses the coordinated WoLF checkout selected by
 `wolf-setup`, including the public robot descriptions. The smaller manifest
 above is for custom builds and does not include those description/simulator
 dependencies. Tactix C2's `nav2:ugv_ros2` provider
-manifest owns its managed layout: the seven WoLF runtime repositories live below
-`source/planner/`, while Vision60, Themis and Humvee descriptions remain below
-`source/nav2/`. C2 source sync assembles both roots into the single
-`workspaces/providers/nav2/ugv_ros2/src` workspace. Its image build accepts the
-two roots independently and rejects duplicate eligible packages.
+manifest owns its managed layout: the recursive WoLF checkout lives below
+`source/nav2/wolf`, including the controller, planner and `wolf_descriptions`
+with Vision60. Themis and Humvee retain their own description checkouts below
+`source/nav2/`. C2 source sync stages the selected packages into the single
+`workspaces/providers/nav2/ugv_ros2/src` workspace and rejects duplicate eligible
+packages. Vision60 does not require a separate source checkout.
 
 Use the C2 manifest for that managed integration. For an existing standalone
 workspace, move or reuse its current checkouts and select the coordinated
@@ -93,7 +94,7 @@ ros2 launch spot_description controller.launch.xml robot_name:=spot
 # Or: ros2 launch go1_description controller.launch.xml robot_name:=go1
 ```
 
-Spot/Go1's robot entry points, Vision60's `control.launch.py` and the generic
+Spot, Go1 and Vision60's `controller.launch.xml` entry points and the generic
 controller bringup default to `launch_planner:=true` and
 `planner_autostart:=true`. The operator must still request stand-up. Autostart
 waits for the actual ACTIVE posture, a valid policy, subscribers and complete
@@ -143,8 +144,13 @@ accepts `urdf_file`, `task_file`, `reference_file`, `gait_file`, `params_file`,
 `hard_friction_constraint`, `visualize`, `config_package`, `config_directory`,
 `allow_goal_commands`, `codegen_cache_directory`, the managed velocity-gait
 parameters below and `rviz`. An additional parameter file is applied last.
-Vision60's standalone `planner.launch.py` adapter supplies its description-owned
-files. Standalone launches keep autostart disabled unless explicitly enabled.
+The common `wolf_description_utils/planner.launch.py` adapter supplies the
+generated robot model, including Vision60. Its tuning resolves from
+`wolf_planner/config/robots/vision60` through the same configuration convention
+as Spot and Go1. A direct `wolf_planner` launch for Vision60 must supply the
+matching `urdf_file`; the planner repository contains no duplicate generated
+Vision60 model. Standalone launches keep autostart disabled unless explicitly
+enabled.
 
 The bundled models are examples of the required reduced model. At startup the
 planner checks four point contacts, twelve actuated joints, unique contact names
