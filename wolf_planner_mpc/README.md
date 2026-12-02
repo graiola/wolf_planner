@@ -2,13 +2,15 @@
 
 `wolf_planner_mpc` embeds the numerical closure used by Wolf's default and adaptive legged planners. It builds with ament for ROS 2 or as an ordinary CMake project. No external OCS2 package, catkin, ROS message, visualizer, simulator or robot-asset repository is needed to build this package.
 
-## Coherent ROS 2 Jazzy dependency installation
+## Coherent ROS 2 Jazzy image dependencies
 
-The normal [wolf-setup installation](../README.md#install-and-launch-the-paired-stack)
-provisions these dependencies and builds the controller and planner together.
-Source only the resulting workspace's `install/setup.bash` in runtime shells.
-The commands below are for maintainers preparing a custom numerical prefix or
-an image base layer.
+The normal [wolf-setup image build](../README.md#install-and-launch-the-paired-stack)
+compiles these dependencies, the controller and planner into the `wolf-app:jazzy`
+Docker image. Its entrypoint sources `/opt/wolf_ws/install/setup.bash`; the
+installed environment hook selects `/opt/wolf_ws/numerical` automatically.
+WoLF deployment uses compiled Docker images. The source-build commands below
+are for maintainers preparing an image layer or working inside a development
+container with a custom numerical prefix.
 
 Use one numerical ABI throughout the ROS process. The source-owned installer
 builds the retained HPP-FCL/Pinocchio pair against the same system Eigen, Boost,
@@ -78,9 +80,10 @@ There is no mandatory OpenMP, Boost.Log, Python, Raisim, MPC-Net, external QP-te
 
 ## Build with ROS 2
 
-`wolf-setup/support/build_workspace.sh` selects the paired package closure and
-passes the numerical prefix automatically. For a manually managed workspace,
-with ROS and the regular Wolf dependencies available:
+`wolf-setup/support/build_workspace.sh` is an image-build helper that selects the
+paired package closure and passes the numerical prefix automatically. For a
+manually managed workspace inside a builder/development container, with ROS
+and the regular Wolf dependencies available:
 
 ```sh
 colcon build --packages-up-to wolf_controller wolf_planner \
@@ -139,7 +142,7 @@ URDFDOM3/headers1.1.2 and URDFDOM6/headers3.0.1 environments have different
 `urdf::JointLimits` layouts but overlapping C++ symbol names. Do not combine
 those parser libraries and headers in a shared process.
 
-Use the source-owned installer above for the supported deployment recipe.
+Use the source-owned installer above when constructing the supported image.
 It builds both libraries against the already selected system dependencies,
 records the actual link closure, and supplies the same prefix to every
 consumer. The prior Humble experiment and its deliberately isolated dependency

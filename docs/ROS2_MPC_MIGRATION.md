@@ -2,10 +2,11 @@
 
 This migration keeps the numerical solver in `wolf_planner`, ports the active
 default/adaptive runtime to ROS 2, and adds the matching controller/WBID contract.
-Install the coordinated repository versions through `wolf-setup`, or through
-Tactix's existing managed workspace. The planner accompanies the controller in
-the normal install and robot launch. A planner-only checkout against an older
-controller is deliberately rejected by the contract handshake.
+Build the coordinated repository versions into a Docker image through
+`wolf-setup` or Tactix's existing managed provider build. The planner accompanies
+the controller in the compiled application image and robot launch. A planner-only
+checkout against an older controller is deliberately rejected by the contract
+handshake.
 
 ## Source layout
 
@@ -22,18 +23,20 @@ The runtime remains a reusable set of source repositories. The advanced
 | `wolf_controller_utils` | Existing controller support dependency |
 | `wolf_msgs` | Existing ROS 2 message/service definitions; no separate OCS2 messages |
 | `wolf_estimation` | Existing controller estimation dependency |
-| `wolf-setup` | ROS 2 Jazzy workspace provisioning; controller and planner built together by default |
+| `wolf-setup` | ROS 2 Jazzy Docker image build; controller and planner compiled together by default |
 
-Normal standalone installation uses the coordinated WoLF checkout selected by
-`wolf-setup`, including the public robot descriptions. The smaller manifest
-above is for custom builds and does not include those description/simulator
-dependencies. Tactix C2's `nav2:ugv_ros2` provider
+Normal standalone image construction uses the coordinated WoLF checkout selected
+by `wolf-setup`, including the public robot descriptions. The smaller manifest
+above is for custom builder workspaces and does not include those description
+and simulator dependencies. Tactix C2's `nav2:ugv_ros2` provider
 manifest owns its managed layout: the recursive WoLF checkout lives below
 `source/nav2/wolf`, including the controller, planner and `wolf_descriptions`
 with Vision60. Themis and Humvee retain their own description checkouts below
 `source/nav2/`. C2 source sync stages the selected packages into the single
 `workspaces/providers/nav2/ugv_ros2/src` workspace and rejects duplicate eligible
-packages. Vision60 does not require a separate source checkout.
+packages. That workspace is compiled during the provider image build; the
+runtime receives its installed packages. Vision60 does not require a separate
+source checkout.
 
 Use the C2 manifest for that managed integration. For an existing standalone
 workspace, move or reuse its current checkouts and select the coordinated
@@ -48,19 +51,22 @@ The inactive ROS 1 perceptive source was removed on 2026-12-02. Its historical
 audit is retained as future requirements; no ROS 1/ANYbotics terrain package is
 installed or discovered.
 
-For a clean ROS 2 workspace, follow the root README's `wolf-setup` installation
-and paired launch. Setup provisions the pinned numerical pair, builds the
-controller/planner closure, and supplies `WOLF_PLANNER_MPC_NUMERICAL_PREFIX` to
-the package. The resulting ament environment hook makes the normal workspace
-`install/setup.bash` sufficient for runtime library discovery and downstream
-CMake builds. It checks both package configurations and imported libraries
-against the selected prefix, rather than recording an unrelated numerical ABI.
-The prefix must remain at its configured path; moving it requires rebuilding.
+Follow the root README's `wolf-setup` Docker image build and paired launch.
+Setup provisions the pinned numerical pair, compiles the controller/planner
+closure and supplies `WOLF_PLANNER_MPC_NUMERICAL_PREFIX` while building the image.
+The runtime entrypoint sources `/opt/wolf_ws/install/setup.bash`; its ament hook
+selects `/opt/wolf_ws/numerical` for runtime library discovery and downstream
+CMake builds. Configuration checks both package configurations and imported
+libraries against the selected prefix, rather than recording an unrelated
+numerical ABI. The prefix stays at the same path in builder and runtime layers;
+moving it requires rebuilding. Startup does not invoke colcon or install source
+dependencies, and WoLF does not distribute Debian packages.
 
-For a manual CMake build, use `-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the
+For a manual CMake build inside a builder/development container, use
+`-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the
 pinned HPIPM/BLASFEO pair, or supply installed libraries through
 `CMAKE_PREFIX_PATH`. The raw package defaults to no network download; setup's
-normal installation explicitly enables provisioning, with an offline option
+normal image build explicitly enables provisioning, with an offline option
 for prepared dependencies. WBID retains its existing optimization backend.
 
 The tested numerical dependency generation is Pinocchio 2.7.0/HPP-FCL 2.4.4.
@@ -87,7 +93,9 @@ cache between unlike machines is not a validated deployment procedure.
 
 ## Launch and configuration
 
-Use the robot's existing launch as the normal entry point:
+Use the robot's existing launch as the normal entry point. The commands in this
+section run inside the compiled application container; `wolf-setup/run_docker.sh`
+opens a shell or accepts them after `--`:
 
 ```sh
 ros2 launch spot_description controller.launch.xml robot_name:=spot

@@ -31,28 +31,34 @@ available; model and simulation validation is specific to the tested inputs.
 
 ## Install and launch the paired stack
 
-Use [wolf-setup](https://github.com/graiola/wolf-setup) to install the coordinated
-controller, planner, numerical dependencies and public robot descriptions into
-one workspace. The supported target is Ubuntu 24.04, ROS 2 Jazzy and Gazebo
-Harmonic.
+Use [wolf-setup](https://github.com/graiola/wolf-setup) to build the compiled
+`wolf-app:jazzy` Docker image from the coordinated public source repositories.
+It contains the controller, planner, numerical dependencies and robot
+descriptions for Ubuntu 24.04, ROS 2 Jazzy and Gazebo Harmonic. Docker images are
+the deployment artifact; WoLF does not distribute Debian packages or install a
+ROS workspace on the host.
 
 ```sh
 git clone https://github.com/graiola/wolf-setup.git
 cd wolf-setup
-./install.sh --install all --workspace "$HOME/wolf_ws"
-source "$HOME/wolf_ws/install/setup.bash"
-ros2 launch spot_description controller.launch.xml robot_name:=spot
+./install.sh
+./run_docker.sh --gui -- ros2 launch vision60_description controller.launch.xml
 ```
 
-The normal install includes MPC and fetches the pinned numerical sources. The
-workspace's standard `setup.bash` loads its ROS underlay and numerical paths;
-there is no second numerical setup command. Use the same source command in each
-new shell. `wolf-setup` documents offline dependency caches, custom numerical
-prefixes and the explicit `--controller-only` installation option.
+`install.sh` delegates to the Docker image builder. Controller, MPC and numerical
+libraries compile during the image build. The runtime entrypoint loads
+`/opt/wolf_ws/install/setup.bash`, whose environment hook also selects the
+numerical prefix at `/opt/wolf_ws/numerical`; container startup does not build a
+source workspace. The planner still needs its native compiler to generate
+model-specific derivative libraries on first use and a writable cache.
+`wolf-setup` documents the image stages, prepared offline inputs and the
+`--controller-only` image-build option. `--gui` requires the documented Linux
+X11 setup; use the runner without it for non-graphical commands.
 
 The robot's existing launch starts its simulator/controller and planner together.
-Use `go1_description controller.launch.xml robot_name:=go1` for Go1 or
-`vision60_description controller.launch.xml robot_name:=vision60` for Vision60.
+Use `spot_description controller.launch.xml robot_name:=spot` for Spot or
+`go1_description controller.launch.xml robot_name:=go1` for Go1 after the runner's
+`-- ros2 launch` arguments.
 All three paired launches default
 to `launch_planner:=true` and `planner_autostart:=true`; the same defaults apply to
 `wolf_controller wolf_controller_bringup.launch.xml`. The description adapter
@@ -61,10 +67,12 @@ payload, and shares the robot namespace and simulation clock with the controller
 Use `planner_type:=adaptive` to select the adaptive plugin.
 
 **Launching does not stand up or move the robot.** The operator must request the
-normal stand-up action, for example in a second sourced shell:
+normal stand-up action, for example from another terminal in `wolf-setup` while
+the Vision60 container is running:
 
 ```sh
-ros2 service call /spot/wolf_controller/stand_up std_srvs/srv/Trigger '{}'
+./run_docker.sh -- ros2 service call /vision60/wolf_controller/stand_up \
+  std_srvs/srv/Trigger '{}'
 ```
 
 After the controller reaches ACTIVE, the planner validates the named joint and
@@ -78,7 +86,7 @@ select MPC manually, use `planner_autostart:=false`, then request the guarded
 action after readiness:
 
 ```sh
-ros2 service call /spot/wolf_controller/set_control_mode \
+./run_docker.sh -- ros2 service call /vision60/wolf_controller/set_control_mode \
   wolf_msgs/srv/String '{data: MPC}'
 ```
 
@@ -133,9 +141,10 @@ is outside the current twelve-leg-joint transport and remains future work.
 Tactix C2 owns its managed workspace through the `nav2:ugv_ros2` provider
 manifest. Its recursive WoLF checkout lives at `source/nav2/wolf` and contains
 the controller, planner and descriptions selected by the same meta revision.
-C2 stages those packages into its one provider workspace. Continue using that
-managed workflow; separately importing a planner or Vision60 checkout would
-duplicate package ownership.
+C2 stages those packages into its one provider workspace during its image
+build and deploys the compiled provider image. Continue using that managed
+workflow; separately importing a planner or Vision60 checkout would duplicate
+package ownership.
 
 Vision60 tuning is a simulation candidate based on its description/SRDF. Both
 planners pass the native Jazzy integration gates with the managed 49.91 kg model,
@@ -148,12 +157,19 @@ and generated models. Whole-system Tactix/Harmonic plant behavior and target tim
 remain separate acceptance gates; deterministic measured-state fixtures do not
 establish physical walking stability or hardware readiness.
 
-## Advanced builds and standalone planner debugging
+## Developer builds and standalone planner debugging
+
+The source-build commands in this section are for maintainers working inside a
+prepared builder/development container or constructing an application image.
+Normal deployment uses the compiled image above. Rebuild that image to deliver
+source changes; its runtime contains installed packages rather than a source
+workspace and build tree.
 
 [manifests/planner.repos](manifests/planner.repos) is an immutable source manifest
 for maintainers constructing a custom workspace. It pins the coordinated
 controller integration, but does not include the robot descriptions and full
-simulator dependencies provided by `wolf-setup` or Tactix. In a clean workspace:
+simulator dependencies provided by `wolf-setup` or Tactix. In a clean builder
+workspace:
 
 ```sh
 mkdir -p ~/wolf_ros2_ws/src
@@ -162,8 +178,9 @@ vcs import src < /path/to/wolf_planner/manifests/planner.repos
 ```
 
 Reuse existing checkouts when working in an established workspace. Install the
-normal controller dependencies and the coherent numerical pair documented in
-[wolf_planner_mpc/README.md](wolf_planner_mpc/README.md), then build both targets:
+normal controller dependencies in the builder image and the coherent numerical
+pair documented in [wolf_planner_mpc/README.md](wolf_planner_mpc/README.md), then
+build both targets:
 
 ```sh
 source /opt/ros/jazzy/setup.bash
@@ -188,6 +205,9 @@ omit it when those libraries are already installed. CMake 4 also needs
 Pinocchio/Coal combinations require their own compatibility check. Historical
 Humble tests do not qualify the supported Jazzy deployment.
 
+Run the following ROS commands inside the compiled application container
+(`./run_docker.sh` opens a shell) or the prepared development container. Model
+and override paths must be available inside that container.
 To debug a planner against an already running controller, first start that
 robot's launch with `launch_planner:=false`, then use the standalone planner
 launch in the same namespace with the exact matching generated model:
