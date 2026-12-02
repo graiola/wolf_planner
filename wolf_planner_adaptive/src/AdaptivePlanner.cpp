@@ -17,6 +17,8 @@ void AdaptivePlanner::setupLeggedInterface(const std::string& taskFile, const st
     const std::string& referenceFile, bool verbose) {
   const bool hardFriction = parameter(nodeHandle_, "hard_friction_constraint", false);
   leggedInterface_ = std::make_shared<AdaptivePlannerRobotInterface>(taskFile, urdfFile, referenceFile, hardFriction);
+  leggedInterface_->setModelCacheNamespace(modelCacheNodeIdentity(nodeHandle_),
+      parameter(nodeHandle_, "codegen_cache_directory", std::string{}));
   leggedInterface_->setupOptimalControlProblem(taskFile, urdfFile, referenceFile, verbose);
   mpc_ = std::make_shared<ocs2::SqpMpc>(leggedInterface_->mpcSettings(), leggedInterface_->sqpSettings(),
       leggedInterface_->getOptimalControlProblem(), leggedInterface_->getInitializer());
@@ -26,12 +28,12 @@ void AdaptivePlanner::setupSynchronizedModules() {
   const auto reference = std::dynamic_pointer_cast<AdaptivePlannerReferenceManager>(leggedInterface_->getLeggedReferenceManagerPtr());
   if (!reference) throw std::logic_error("AdaptivePlanner requires its adaptive reference manager");
   reference->addSensorModule(std::make_shared<TerrainEstimationReceiver>(
-      nodeHandle_, reference->getTerrainEstimator(), robotName_, getWorldFrame()));
+      nodeHandle_, reference->getTerrainEstimator(), getWorldFrame()));
   reference->addSensorModule(std::make_shared<ContactForcesReceiver>(
-      nodeHandle_, reference->getContactForcesEstimator(), robotName_,
+      nodeHandle_, reference->getContactForcesEstimator(),
       leggedInterface_->modelSettings().contactNames3DoF, getWorldFrame()));
   reference->addSensorModule(std::make_shared<OdomReceiver>(
-      nodeHandle_, reference->getOdomEstimator(), robotName_, getWorldFrame()));
+      nodeHandle_, reference->getOdomEstimator(), getWorldFrame()));
 }
 }  // namespace wolf_planner
 PLUGINLIB_EXPORT_CLASS(wolf_planner::AdaptivePlanner, wolf_planner::PlannerInterface)

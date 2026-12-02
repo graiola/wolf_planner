@@ -5,9 +5,6 @@
 
 #include "wolf_planner_adaptive/ContactForcesEstimator.h"
 
-#include <iostream>
-
-
 namespace ocs2 {
 namespace legged_robot {
 
@@ -16,11 +13,6 @@ ContactForcesEstimator::ContactForcesEstimator()
   contactForces_.assign(4, vector3_t::Zero());
   contactStates_.assign(4, false);
   contactNames_.resize(4);
-}
-
-void ContactForcesEstimator::update()
-{
- // TODO
 }
 
 void ContactForcesEstimator::setContactForces(const std::vector<vector3_t> &contact_forces)

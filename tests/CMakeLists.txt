@@ -6,6 +6,10 @@ if(NOT TARGET wolf_planner_mpc::robotics)
 endif()
 enable_testing()
 set(WOLF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_executable(wolf_planner_model_cache_test model_cache.cpp)
+target_include_directories(wolf_planner_model_cache_test PRIVATE ${WOLF_ROOT}/wolf_planner_interface/include)
+target_link_libraries(wolf_planner_model_cache_test PRIVATE wolf_planner_mpc::mpc)
+add_test(NAME wolf_planner_model_cache COMMAND wolf_planner_model_cache_test)
 add_executable(wolf_planner_contract_test
   contracts.cpp
   ${WOLF_ROOT}/wolf_planner_interface/src/SwingTrajectoryPlanner.cpp

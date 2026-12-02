@@ -27,6 +27,8 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ******************************************************************************/
 
+#include <cassert>
+
 #include <ocs2_core/automatic_differentiation/CppAdInterface.h>
 
 #include <boost/filesystem.hpp>
@@ -95,7 +97,7 @@ void CppAdInterface::createModels(ApproximationOrder approximationOrder, bool ve
 
   // Compiler objects, compile to temporary shared library file to avoid interference between processes
   CppAD::cg::ModelLibraryCSourceGen<scalar_t> libraryCSourceGen(sourceGen);
-  CppAD::cg::GccCompiler<scalar_t> gccCompiler;
+  CppAD::cg::GccCompiler<scalar_t> gccCompiler(WOLF_PLANNER_MPC_CODEGEN_C_COMPILER);
   CppAD::cg::DynamicModelLibraryProcessor<scalar_t> libraryProcessor(libraryCSourceGen, libraryName_ + tmpName_);
   setCompilerOptions(gccCompiler);
 

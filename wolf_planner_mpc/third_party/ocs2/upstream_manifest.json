@@ -70,7 +70,9 @@
     {
       "path": "ocs2_centroidal_model/include/ocs2_centroidal_model/implementation/AccessHelperFunctionsImpl.h",
       "upstream_path": "ocs2_pinocchio/ocs2_centroidal_model/include/ocs2_centroidal_model/implementation/AccessHelperFunctionsImpl.h",
-      "sha256": "0e119ea2c5dbff617906b0f5d093cddbe1670425506a9f98e515e4b5d14eeeaf"
+      "sha256": "0e119ea2c5dbff617906b0f5d093cddbe1670425506a9f98e515e4b5d14eeeaf",
+      "patched_sha256": "eeb0fd298c6d58de0074605944e760df21b7cfb2622807534ef8794f4e49a2fb",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_centroidal_model/include/ocs2_centroidal_model/implementation/ModelHelperFunctionsImpl.h",
@@ -85,7 +87,9 @@
     {
       "path": "ocs2_centroidal_model/src/CentroidalModelPinocchioMapping.cpp",
       "upstream_path": "ocs2_pinocchio/ocs2_centroidal_model/src/CentroidalModelPinocchioMapping.cpp",
-      "sha256": "2e552e509063ae45c03d4c5deb3fe0f26d8dad603ba2f3b95d42abbab9948227"
+      "sha256": "2e552e509063ae45c03d4c5deb3fe0f26d8dad603ba2f3b95d42abbab9948227",
+      "patched_sha256": "ecfac236c7da73c484aa7e929b806d6a07798622732540f077618a373b7b8fe1",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_centroidal_model/src/CentroidalModelRbdConversions.cpp",
@@ -105,12 +109,16 @@
     {
       "path": "ocs2_centroidal_model/src/PinocchioCentroidalDynamics.cpp",
       "upstream_path": "ocs2_pinocchio/ocs2_centroidal_model/src/PinocchioCentroidalDynamics.cpp",
-      "sha256": "fd5cfef8e20615b0e29d0bd23fbfb7809b3ef61dfe1d86827fa8db0307b9abe8"
+      "sha256": "fd5cfef8e20615b0e29d0bd23fbfb7809b3ef61dfe1d86827fa8db0307b9abe8",
+      "patched_sha256": "5231f3be9da6461d054563166e1bae3b7df187346ab1b132f7b70b278eec4cec",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_centroidal_model/src/PinocchioCentroidalDynamicsAD.cpp",
       "upstream_path": "ocs2_pinocchio/ocs2_centroidal_model/src/PinocchioCentroidalDynamicsAD.cpp",
-      "sha256": "d17de41f8cf173574ecb53b3a9da3f195f9276c233f6b97abcf376e835270c7b"
+      "sha256": "d17de41f8cf173574ecb53b3a9da3f195f9276c233f6b97abcf376e835270c7b",
+      "patched_sha256": "fa6e5ed0e8100a87feec5d03dda60f5aa5cc86f61a2fe4cd132b0b9bc062a219",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/include/ocs2_core/ComputationRequest.h",
@@ -125,7 +133,9 @@
     {
       "path": "ocs2_core/include/ocs2_core/PreComputation.h",
       "upstream_path": "ocs2_core/include/ocs2_core/PreComputation.h",
-      "sha256": "389eb20f6507ed351b61b1dd01ff124ac56c504864a08bb73cf2f1ef5b8af5ad"
+      "sha256": "389eb20f6507ed351b61b1dd01ff124ac56c504864a08bb73cf2f1ef5b8af5ad",
+      "patched_sha256": "27555976760c5e0db0dad966416c863db7f9ddb1f69d6ec0e922b4809c2e745a",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/include/ocs2_core/Types.h",
@@ -450,7 +460,9 @@
     {
       "path": "ocs2_core/include/ocs2_core/misc/implementation/LinearInterpolation.h",
       "upstream_path": "ocs2_core/include/ocs2_core/misc/implementation/LinearInterpolation.h",
-      "sha256": "f2ab3ad93fc951e5578a94ba95630092e9e801fb5b00553b04849414b6147f6f"
+      "sha256": "f2ab3ad93fc951e5578a94ba95630092e9e801fb5b00553b04849414b6147f6f",
+      "patched_sha256": "1a2e448e0de2ed85214a0bcb9bd42017067ddb92e89bcf23776de29abb1154c4",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/include/ocs2_core/model_data/Metrics.h",
@@ -600,7 +612,9 @@
     {
       "path": "ocs2_core/src/augmented_lagrangian/StateAugmentedLagrangianCollection.cpp",
       "upstream_path": "ocs2_core/src/augmented_lagrangian/StateAugmentedLagrangianCollection.cpp",
-      "sha256": "3dd54e89b4fc2380cf0751d4454a6f8ade8c7a0dbf0abb3d06bf507c2e174a55"
+      "sha256": "3dd54e89b4fc2380cf0751d4454a6f8ade8c7a0dbf0abb3d06bf507c2e174a55",
+      "patched_sha256": "5ab724de8d08436c865a35fe23bb531ef24d22745b1d97c8dfa3bf5b38e746ce",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/augmented_lagrangian/StateInputAugmentedLagrangian.cpp",
@@ -610,19 +624,27 @@
     {
       "path": "ocs2_core/src/augmented_lagrangian/StateInputAugmentedLagrangianCollection.cpp",
       "upstream_path": "ocs2_core/src/augmented_lagrangian/StateInputAugmentedLagrangianCollection.cpp",
-      "sha256": "f098e91634229dd40f4929681c30b7a6b65d2cc3bea51cea00ccb2b622d720ce"
+      "sha256": "f098e91634229dd40f4929681c30b7a6b65d2cc3bea51cea00ccb2b622d720ce",
+      "patched_sha256": "b38bceaa1fcedae5e2f61da151f85e9e2a53167459743f4c940a163ff90acb99",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/automatic_differentation/CppAdInterface.cpp",
       "upstream_path": "ocs2_core/src/automatic_differentation/CppAdInterface.cpp",
       "sha256": "34828d085446a0d58cde2cfa3fa4f7486824249cb2f165c68ce4fc1ed67d0496",
-      "patched_sha256": "7b5f1f59af5e8751a968490908b7d8a1bcf6de411ecfe728aa9958cc7bb76d52",
-      "patch": "patches/0002-gauss-newton-sparse-row-bounds.patch"
+      "patched_sha256": "1e18bf6098f11afccfda939114bb79436a8d914239ab90a3776364ada3910fb7",
+      "patches": [
+        "patches/0002-gauss-newton-sparse-row-bounds.patch",
+        "patches/0004-explicit-standard-includes.patch",
+        "patches/0005-codegen-compiler-identity.patch"
+      ]
     },
     {
       "path": "ocs2_core/src/automatic_differentation/CppAdSparsity.cpp",
       "upstream_path": "ocs2_core/src/automatic_differentation/CppAdSparsity.cpp",
-      "sha256": "7403acd77a804e57a3fb8413bddcf03f4b0575a7fb5eab326b6992993491329d"
+      "sha256": "7403acd77a804e57a3fb8413bddcf03f4b0575a7fb5eab326b6992993491329d",
+      "patched_sha256": "7e7ac2f2f8c8ded494864a476b6d9a7a0df2b270034ca42ae4127c2f3949e659",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/automatic_differentation/FiniteDifferenceMethods.cpp",
@@ -647,7 +669,9 @@
     {
       "path": "ocs2_core/src/constraint/StateConstraintCppAd.cpp",
       "upstream_path": "ocs2_core/src/constraint/StateConstraintCppAd.cpp",
-      "sha256": "e621d601848f6a2f094b6297849ee29a9d11f48d42573c1cd34f98a304b4d848"
+      "sha256": "e621d601848f6a2f094b6297849ee29a9d11f48d42573c1cd34f98a304b4d848",
+      "patched_sha256": "6a8d92340770ff4e44df43821444be349c4e9c9e29ff8ca13f3f4bf8569811c4",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/constraint/StateInputConstraintCollection.cpp",
@@ -657,7 +681,9 @@
     {
       "path": "ocs2_core/src/constraint/StateInputConstraintCppAd.cpp",
       "upstream_path": "ocs2_core/src/constraint/StateInputConstraintCppAd.cpp",
-      "sha256": "1b8de5ef75f7b04cfba740f4cdae305da41f330dfe65cdce60f757a625f7cdd1"
+      "sha256": "1b8de5ef75f7b04cfba740f4cdae305da41f330dfe65cdce60f757a625f7cdd1",
+      "patched_sha256": "074d8418c432c7cf124090883d851f817a0d3f12945e27feee243a687ab004e3",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/control/FeedforwardController.cpp",
@@ -682,7 +708,9 @@
     {
       "path": "ocs2_core/src/cost/QuadraticStateInputCost.cpp",
       "upstream_path": "ocs2_core/src/cost/QuadraticStateInputCost.cpp",
-      "sha256": "fb04fcfcd07209af4b45ba91c2d0a7492073f2bb07726c19b8467e24304fc97f"
+      "sha256": "fb04fcfcd07209af4b45ba91c2d0a7492073f2bb07726c19b8467e24304fc97f",
+      "patched_sha256": "f58da5d13e12c8eacea54f6e437efb129fdd095e9263e9318dead4b010093a80",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/cost/StateCostCollection.cpp",
@@ -692,7 +720,9 @@
     {
       "path": "ocs2_core/src/cost/StateCostCppAd.cpp",
       "upstream_path": "ocs2_core/src/cost/StateCostCppAd.cpp",
-      "sha256": "1b6f3143ac83b5f6554d8042171090dd2d8764f6a5fd0d4a136a6516693f551f"
+      "sha256": "1b6f3143ac83b5f6554d8042171090dd2d8764f6a5fd0d4a136a6516693f551f",
+      "patched_sha256": "585a21049b2aedb3fc2102b9e1c857c2d435c648347cfc4f8d2994a55887adff",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/cost/StateInputCostCollection.cpp",
@@ -702,17 +732,23 @@
     {
       "path": "ocs2_core/src/cost/StateInputCostCppAd.cpp",
       "upstream_path": "ocs2_core/src/cost/StateInputCostCppAd.cpp",
-      "sha256": "20e658a1d5e1033da8519536463ac7a58e07b0620455f2bf6f14497a96ad0f47"
+      "sha256": "20e658a1d5e1033da8519536463ac7a58e07b0620455f2bf6f14497a96ad0f47",
+      "patched_sha256": "f6c28c07f7eedf430c6c2d165fbde3a5637818fce2ab0fc89c6979a796cc7aba",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/cost/StateInputGaussNewtonCostAd.cpp",
       "upstream_path": "ocs2_core/src/cost/StateInputGaussNewtonCostAd.cpp",
-      "sha256": "8659d163afd1a2ff4d958f5e9b7f806f6bbccf2050916669fc429fb501043cbc"
+      "sha256": "8659d163afd1a2ff4d958f5e9b7f806f6bbccf2050916669fc429fb501043cbc",
+      "patched_sha256": "5a58d8b8d56c71c12d62c937ad202c68b3dca69a704be570bd5706d7c968c669",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/dynamics/ControlledSystemBase.cpp",
       "upstream_path": "ocs2_core/src/dynamics/ControlledSystemBase.cpp",
-      "sha256": "6de373261f14decdc684260b3fc0266b25852e2764cc948e2a0d9ef2fec7cc91"
+      "sha256": "6de373261f14decdc684260b3fc0266b25852e2764cc948e2a0d9ef2fec7cc91",
+      "patched_sha256": "55643b09fd383291ae0d0595c4e39696876ee2f79514c0aa00c36112a1e8f38e",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/dynamics/LinearSystemDynamics.cpp",
@@ -722,7 +758,9 @@
     {
       "path": "ocs2_core/src/dynamics/SystemDynamicsBase.cpp",
       "upstream_path": "ocs2_core/src/dynamics/SystemDynamicsBase.cpp",
-      "sha256": "0f8203c9749e11ae20d5104a5398bf4a611f7e1032533b76facffa118bec3e9d"
+      "sha256": "0f8203c9749e11ae20d5104a5398bf4a611f7e1032533b76facffa118bec3e9d",
+      "patched_sha256": "30de1d1fb4c98604026b95a8a40f2c809d70ca314c027440a6f50c8db1fbbe84",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/dynamics/SystemDynamicsBaseAD.cpp",
@@ -782,7 +820,9 @@
     {
       "path": "ocs2_core/src/misc/LinearAlgebra.cpp",
       "upstream_path": "ocs2_core/src/misc/LinearAlgebra.cpp",
-      "sha256": "2ebf396dcdc4fd4f295c9562c27c053cd6006860ac6806e18bbf61d55ebce889"
+      "sha256": "2ebf396dcdc4fd4f295c9562c27c053cd6006860ac6806e18bbf61d55ebce889",
+      "patched_sha256": "1e0f4766a458de5e01b5d5de687454907251fa574869df45ef4675d07c86d895",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/model_data/Metrics.cpp",
@@ -822,12 +862,16 @@
     {
       "path": "ocs2_core/src/reference/ModeSchedule.cpp",
       "upstream_path": "ocs2_core/src/reference/ModeSchedule.cpp",
-      "sha256": "f54b6bdcecdabeac2e8dbc16fdf071a0a6bfb31103436b49e8caee67a74a365e"
+      "sha256": "f54b6bdcecdabeac2e8dbc16fdf071a0a6bfb31103436b49e8caee67a74a365e",
+      "patched_sha256": "2999f52e8e286b0eeea38e2dba0250dfafc015a3a22dbe4754c51a5b6dec82e4",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/reference/TargetTrajectories.cpp",
       "upstream_path": "ocs2_core/src/reference/TargetTrajectories.cpp",
-      "sha256": "cf37c9f2cb3882125d30ff843aedb149738a4e4cf2ed604149a79bf96a5d7c1f"
+      "sha256": "cf37c9f2cb3882125d30ff843aedb149738a4e4cf2ed604149a79bf96a5d7c1f",
+      "patched_sha256": "fcc57c46a291cc18d2fa5df9a5560bfabe35de0a8d838763071e79e9d9bd8fed",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_core/src/soft_constraint/StateInputSoftBoxConstraint.cpp",
@@ -897,7 +941,9 @@
     {
       "path": "ocs2_legged_robot/include/ocs2_legged_robot/gait/ModeSequenceTemplate.h",
       "upstream_path": "ocs2_robotic_examples/ocs2_legged_robot/include/ocs2_legged_robot/gait/ModeSequenceTemplate.h",
-      "sha256": "298b939d297e1de5ea6b7ad2bfa03d78017d55936da0c39d5f5b7acb24bfd45f"
+      "sha256": "298b939d297e1de5ea6b7ad2bfa03d78017d55936da0c39d5f5b7acb24bfd45f",
+      "patched_sha256": "77ca8f5c2aa10594abddaf343b9beca3e0fb7a75d5ce12e6a49bd9859dc00125",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_legged_robot/include/ocs2_legged_robot/gait/MotionPhaseDefinition.h",
@@ -917,7 +963,9 @@
     {
       "path": "ocs2_legged_robot/src/foot_planner/CubicSpline.cpp",
       "upstream_path": "ocs2_robotic_examples/ocs2_legged_robot/src/foot_planner/CubicSpline.cpp",
-      "sha256": "ca568d94e23a6fdf34e98a9b0c4152937bf5c089ff27119f4fdeaed997c842b8"
+      "sha256": "ca568d94e23a6fdf34e98a9b0c4152937bf5c089ff27119f4fdeaed997c842b8",
+      "patched_sha256": "800540fe14d63ef230f7db807b693fbd7c0805d2b95363c3e42d9cbafd6e0e84",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_legged_robot/src/foot_planner/SplineCpg.cpp",
@@ -937,12 +985,16 @@
     {
       "path": "ocs2_legged_robot/src/gait/LegLogic.cpp",
       "upstream_path": "ocs2_robotic_examples/ocs2_legged_robot/src/gait/LegLogic.cpp",
-      "sha256": "96f0d4e8a95b966ac10698b62d035627ebf0793c9270bc932a2bdc347b7ab1b6"
+      "sha256": "96f0d4e8a95b966ac10698b62d035627ebf0793c9270bc932a2bdc347b7ab1b6",
+      "patched_sha256": "081e3bce84427021770214da1151f295f0b17fe1e00d8d23cd323e949b90f521",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_legged_robot/src/gait/ModeSequenceTemplate.cpp",
       "upstream_path": "ocs2_robotic_examples/ocs2_legged_robot/src/gait/ModeSequenceTemplate.cpp",
-      "sha256": "9274c32e29f446a236e3a3fa7ee55c1c8f7424ca58457c4d5586a8685085b564"
+      "sha256": "9274c32e29f446a236e3a3fa7ee55c1c8f7424ca58457c4d5586a8685085b564",
+      "patched_sha256": "ef542d63e378000647dbc6978b2282080544e99a0f41924c722b8a9553cf2851",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_mpc/include/ocs2_mpc/CommandData.h",
@@ -1017,7 +1069,9 @@
     {
       "path": "ocs2_oc/include/ocs2_oc/multiple_shooting/Helpers.h",
       "upstream_path": "ocs2_oc/include/ocs2_oc/multiple_shooting/Helpers.h",
-      "sha256": "a2e5023e84092215e234fecd2b5599a48a82215f4d114a4e86b3f2a4b7be420e"
+      "sha256": "a2e5023e84092215e234fecd2b5599a48a82215f4d114a4e86b3f2a4b7be420e",
+      "patched_sha256": "17408b6dd8d71cf934e50a45fb95ea08569832f4b1a81ff434426b560ddd7855",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_oc/include/ocs2_oc/multiple_shooting/Initialization.h",
@@ -1182,7 +1236,9 @@
     {
       "path": "ocs2_oc/src/multiple_shooting/Helpers.cpp",
       "upstream_path": "ocs2_oc/src/multiple_shooting/Helpers.cpp",
-      "sha256": "53bfd83ec65e3dbb95e046005d7048684ba0b0da387e62edadc7b9111eeea76b"
+      "sha256": "53bfd83ec65e3dbb95e046005d7048684ba0b0da387e62edadc7b9111eeea76b",
+      "patched_sha256": "97d45a53a24fea0ae2964d64dd1cce341f11e14df20db172ef590f6590193fec",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_oc/src/multiple_shooting/Initialization.cpp",
@@ -1222,7 +1278,9 @@
     {
       "path": "ocs2_oc/src/oc_data/TimeDiscretization.cpp",
       "upstream_path": "ocs2_oc/src/oc_data/TimeDiscretization.cpp",
-      "sha256": "cfa07812b7cb4664bf788dee019a111f2615ac6f4f5a5180da7c337b95e270e5"
+      "sha256": "cfa07812b7cb4664bf788dee019a111f2615ac6f4f5a5180da7c337b95e270e5",
+      "patched_sha256": "58532aa63a9fe23ea471b0d1d182f30379db6d9326841f8e9166b8c04e0243c9",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_oc/src/oc_problem/OcpSize.cpp",
@@ -1237,7 +1295,9 @@
     {
       "path": "ocs2_oc/src/oc_problem/OptimalControlProblemHelperFunction.cpp",
       "upstream_path": "ocs2_oc/src/oc_problem/OptimalControlProblemHelperFunction.cpp",
-      "sha256": "5ae9fbef76bd7642849fe13307804bd24064a667ea4a9ac803efe250b84c25a1"
+      "sha256": "5ae9fbef76bd7642849fe13307804bd24064a667ea4a9ac803efe250b84c25a1",
+      "patched_sha256": "ae4370be4e3826c9fbe271e5a8a61d78ca80e05c78eb68cf92fb732691173c01",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_oc/src/oc_solver/SolverBase.cpp",
@@ -1252,7 +1312,9 @@
     {
       "path": "ocs2_oc/src/rollout/PerformanceIndicesRollout.cpp",
       "upstream_path": "ocs2_oc/src/rollout/PerformanceIndicesRollout.cpp",
-      "sha256": "17567bcbff2b19a61b2cb4efafa3f576034ab7394323b6834efa7609fe52395c"
+      "sha256": "17567bcbff2b19a61b2cb4efafa3f576034ab7394323b6834efa7609fe52395c",
+      "patched_sha256": "fc73bdd026b6acec7777712c7fce3451218e02fcdc441905d8430d32713a6bce",
+      "patch": "patches/0004-explicit-standard-includes.patch"
     },
     {
       "path": "ocs2_oc/src/rollout/RolloutBase.cpp",
@@ -2339,7 +2401,11 @@
     {
       "path": "ocs2_thirdparty/include/cppad/cg/model/system/linux_system.hpp",
       "upstream_path": "ocs2_thirdparty/include/cppad/cg/model/system/linux_system.hpp",
-      "sha256": "77f82daf1ea9ad7f14324c4c2ce55995db189a636655ecba10c43339f9029be8"
+      "sha256": "77f82daf1ea9ad7f14324c4c2ce55995db189a636655ecba10c43339f9029be8",
+      "patched_sha256": "ec318d6522fed14faa67df6fad0fe097c01c6a432e7a156385b1226b295498c1",
+      "patches": [
+        "patches/0005-codegen-compiler-identity.patch"
+      ]
     },
     {
       "path": "ocs2_thirdparty/include/cppad/cg/model/system/system.hpp",
@@ -4297,6 +4363,16 @@
       "path": "patches/0003-original-urdf-collision-geometry.patch",
       "sha256": "3c836a91e55704e584704b1329ddb3e1765fd84faf93cd62ca7eeb10fbb24687",
       "reason": "Build collision geometry directly from the original URDF file using Pinocchio BODY frames; remove the obsolete URDFDOM XML-export/TinyXML dependency while preserving reduced-model locked-joint placement."
+    },
+    {
+      "path": "patches/0004-explicit-standard-includes.patch",
+      "sha256": "894a8a3f04244a96308dade2a9fa66773745ad4fea34657ee6ab0280ff0dbbd8",
+      "reason": "Include standard declarations explicitly rather than depending on transitive Eigen includes, which changed in Eigen 5; no numerical arithmetic changes."
+    },
+    {
+      "path": "patches/0005-codegen-compiler-identity.patch",
+      "sha256": "f21e9979059d5578aa6678db89c4ef6df14b75b1e00c3d516586d8c55eff090e",
+      "reason": "Use the configured native C compiler for generated model libraries and preserve its absolute argv[0] so GCC resolves cc1 from the correct toolchain; no generated-model or solver arithmetic changes."
     }
   ]
 }

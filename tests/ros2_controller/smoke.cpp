@@ -10,7 +10,6 @@
 #include <wolf_msgs/msg/postural.hpp>
 #include <wolf_msgs/msg/postural_task.hpp>
 #include <wolf_msgs/msg/wrench.hpp>
-#include <std_msgs/msg/string.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -40,7 +39,6 @@ using Wrench = wolf_msgs::msg::Wrench;
 using Contacts = wolf_msgs::msg::ContactForces;
 using Postural = wolf_msgs::msg::Postural;
 constexpr double kPeriod = 0.005;
-const std::vector<std::string> kFeet{"lf_foot", "lh_foot", "rf_foot", "rh_foot"};
 
 void require(bool condition, const std::string& description) {
   if (!condition) throw std::runtime_error(description);
@@ -52,6 +50,34 @@ std::string readFile(const std::filesystem::path& path) {
   std::ifstream file(path);
   require(file.good(), "Cannot read " + path.string());
   return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+struct ModelFiles {
+  std::filesystem::path config = std::filesystem::path(WOLF_PLANNER_SOURCE_DIR) / "wolf_planner/config/robots/spot";
+  std::filesystem::path controllerUrdf;
+  std::filesystem::path srdf = std::filesystem::path(WOLF_CONTROLLER_FIXTURE_DIR) / "spot.srdf";
+  std::filesystem::path controllerParameters;
+
+  std::filesystem::path plannerUrdf() const { return config / (config.filename().string() + ".urdf"); }
+};
+
+ModelFiles modelFiles(int argc, char** argv, int firstArgument) {
+  ModelFiles result;
+  bool customModel = false, customSrdf = false;
+  for (int i = firstArgument; i < argc; i += 2) {
+    require(i + 1 < argc, "A model option is missing its path value");
+    const std::string option = argv[i];
+    if (option == "--robot-config") { result.config = std::filesystem::canonical(argv[i + 1]); customModel = true; }
+    else if (option == "--controller-urdf") result.controllerUrdf = std::filesystem::canonical(argv[i + 1]);
+    else if (option == "--srdf") { result.srdf = std::filesystem::canonical(argv[i + 1]); customSrdf = true; }
+    else if (option == "--controller-params") result.controllerParameters = std::filesystem::canonical(argv[i + 1]);
+    else throw std::invalid_argument("Unknown model option: " + option);
+  }
+  require(firstArgument == argc || (customModel && customSrdf && !result.controllerUrdf.empty() &&
+                                   !result.controllerParameters.empty()),
+          "All four custom model options are required: robot-config, controller-urdf, srdf and controller-params");
+  if (result.controllerUrdf.empty()) result.controllerUrdf = result.plannerUrdf();
+  return result;
 }
 
 struct SolverAudit {
@@ -102,23 +128,32 @@ class AuditingSolver final : public wolf_wbid::IQPSolver {
   std::unique_ptr<wolf_wbid::IQPSolver> delegate_;
 };
 
-// Finite gains from wolf_descriptions/spot_description/params/spot_params.ros2.yaml.
-// Fixture-specific settings select deterministic measured-state input, disable
-// reflexes and lower sensor filters for the 200 Hz test clock. See fixtures/README.md.
-rclcpp::NodeOptions controllerOptions() {
+// Custom models load their actual controller YAML. Only measured-state input,
+// reflexes, sensor filters, reference timeout and the real QP backend are fixture
+// overrides. The default Spot fixture retains its recorded finite gains.
+rclcpp::NodeOptions controllerOptions(const std::filesystem::path& parameterFile) {
   std::vector<rclcpp::Parameter> parameters{
     {"estimation_position_type", "ground_truth"}, {"estimation_orientation_type", "ground_truth"},
+    {"activate_step_reflex", false}, {"activate_push_recovery", false},
+    {"default_cutoff_freq_qdot", 30.0}, {"default_cutoff_freq_gyroscope", 30.0},
+    {"default_cutoff_freq_accelerometer", 30.0},
+    {"mpc_contact_reference_timeout", 0.5}, {"qp_solver", "qpOASES"}
+  };
+  rclcpp::NodeOptions result;
+  result.automatically_declare_parameters_from_overrides(true);
+  if (!parameterFile.empty()) {
+    result.arguments({"--ros-args", "--params-file", parameterFile.string()});
+    result.parameter_overrides(parameters);
+    return result;
+  }
+  parameters.insert(parameters.end(), {
     {"default_duty_factor", 0.3}, {"default_swing_frequency", 4.5},
     {"default_contact_threshold", 25.0}, {"default_step_height", 0.2},
     {"max_step_height", 0.3}, {"max_step_length", 0.7}, {"max_base_height", 0.55},
     {"max_base_roll", 0.523}, {"min_base_roll", -0.523},
     {"max_base_pitch", 0.523}, {"min_base_pitch", -0.523},
-    {"activate_step_reflex", false}, {"activate_push_recovery", false},
-    {"default_cutoff_freq_qdot", 30.0}, {"default_cutoff_freq_gyroscope", 30.0},
-    {"default_cutoff_freq_accelerometer", 30.0},
     {"default_base_linear_velocity", 0.0}, {"default_base_angular_velocity", 0.0},
     {"min_forces_weight", 0.0}, {"min_qddot_weight", 0.0},
-    {"mpc_contact_reference_timeout", 0.5}, {"qp_solver", "qpOASES"},
     {"gains.Kp_leg.haa", 100.0}, {"gains.Kp_leg.hfe", 100.0}, {"gains.Kp_leg.kfe", 1.0},
     {"gains.Kd_leg.haa", 1.0}, {"gains.Kd_leg.hfe", 1.0}, {"gains.Kd_leg.kfe", 0.1},
     {"gains.waist.weight", 50.0}, {"gains.com.weight", 100.0},
@@ -128,9 +163,9 @@ rclcpp::NodeOptions controllerOptions() {
     {"gains.postural.lambda1", 1.0}, {"gains.postural.lambda2", 1.0}, {"gains.postural.weight", 1.0},
     {"gains.com.lambda1", 1.0}, {"gains.com.lambda2", 1.0},
     {"gains.waist.lambda1", 1.0}, {"gains.waist.lambda2", 1.0}, {"gains.waist.type", ""}
-  };
+  });
   const std::vector<std::string> axes{"x", "y", "z", "roll", "pitch", "yaw"};
-  for (const auto& foot : kFeet) {
+  for (const auto& foot : std::vector<std::string>{"lf_foot", "lh_foot", "rf_foot", "rh_foot"}) {
     parameters.emplace_back("gains." + foot + ".weight", 100.0);
     parameters.emplace_back("gains." + foot + "_wrench.weight", 2.0);
     parameters.emplace_back("gains." + foot + ".lambda1", 0.0);
@@ -152,8 +187,6 @@ rclcpp::NodeOptions controllerOptions() {
       parameters.emplace_back("gains.com.Kd." + axes[i], 20.0);
     }
   }
-  rclcpp::NodeOptions result;
-  result.automatically_declare_parameters_from_overrides(true);
   result.parameter_overrides(parameters);
   return result;
 }
@@ -161,12 +194,20 @@ rclcpp::NodeOptions controllerOptions() {
 /** Production controller and WBID; only the measured-state source is a fixture. */
 class ControllerFixture {
  public:
-  ControllerFixture(const std::string& testNamespace, const std::filesystem::path& model)
-      : node(std::make_shared<rclcpp_lifecycle::LifecycleNode>("wolf_controller", testNamespace, controllerOptions())),
+  ControllerFixture(const std::string& testNamespace, const ModelFiles& files)
+      : node(std::make_shared<rclcpp_lifecycle::LifecycleNode>("wolf_controller", testNamespace, controllerOptions(files.controllerParameters))),
         scope(node), core(std::make_unique<Core>()) {
-    require(core->init(kPeriod, readFile(model / "spot.urdf"),
-                      readFile(std::filesystem::path(WOLF_CONTROLLER_FIXTURE_DIR) / "spot.srdf"),
+    if (!files.controllerParameters.empty()) {
+      require(node->has_parameter("gains.com.Kp.x") && node->has_parameter("gains.waist.weight") &&
+              node->has_parameter("default_contact_threshold"),
+              "Custom controller YAML did not match this namespaced controller node");
+      std::cout << "CONTROLLER_PARAMETERS com_kp_x=" << node->get_parameter("gains.com.Kp.x").as_double()
+                << " waist_weight=" << node->get_parameter("gains.waist.weight").as_double() << '\n';
+    }
+    require(core->init(kPeriod, readFile(files.controllerUrdf), readFile(files.srdf),
                       testNamespace), "ControllerCore initialization failed");
+    feet = wolf_controller::mpc_contract::canonicalLegOrder(core->getRobotModel()->getFootNames());
+    require(feet.size() == 4, "Controller model does not expose four named feet");
     core->setImu(Eigen::Quaterniond::Identity(), Eigen::Vector3d::Zero(), Eigen::Vector3d(0, 0, 9.81));
     core->getIDProblem()->init(testNamespace, kPeriod);
     wrapper = std::make_unique<ControllerRosWrapper>(node, core.get());
@@ -174,9 +215,12 @@ class ControllerFixture {
     node->configure();
     node->activate();
     require(node->get_current_state().label() == "active", "Lifecycle publishers not activated");
+    wrapper->setActive(true);
     down = core->getRobotModel()->getStandDownJointPostion();
     up = core->getRobotModel()->getStandUpJointPostion();
-    require(up.size() == 18 && down.size() == 18, "Expected Spot's 18 generalized coordinates");
+    require(up.size() == 18 && down.size() == 18, "Expected twelve actuated joints and six floating-base coordinates");
+    std::cout << "CONTROLLER_MODEL mass_kg=" << core->getRobotModel()->getMass()
+              << " name=" << core->getRobotModel()->getRobotModelName() << '\n';
     sample(down, core->getRobotModel()->getStandDownHeight());
     tick(false);
   }
@@ -195,7 +239,7 @@ class ControllerFixture {
     core->setImu(Eigen::Quaterniond::Identity(), Eigen::Vector3d::Zero(), Eigen::Vector3d(0, 0, 9.81));
     core->setExtEstimatedState(Eigen::Vector3d(0, 0, height), Eigen::Vector3d::Zero(),
       Eigen::Vector3d::Zero(), Eigen::Quaterniond::Identity(), Eigen::Vector3d::Zero());
-    for (const auto& foot : kFeet) {
+    for (const auto& foot : feet) {
       const Eigen::Vector3d worldForce(0, 0, core->getRobotModel()->getMass() * 9.81 / 4.0);
       const Eigen::Vector3d localForce = core->getRobotModel()->getFootPoseInWorld(foot).linear().transpose() * worldForce;
       core->setExtEstimatedContactState(foot, true, localForce);
@@ -302,6 +346,7 @@ class ControllerFixture {
   wolf_controller_utils::ScopedLocalControllerParamNode scope;
   std::unique_ptr<Core> core;
   std::unique_ptr<ControllerRosWrapper> wrapper;
+  std::vector<std::string> feet;
   Eigen::VectorXd down, up, sampledJoints;
   std::size_t ticks = 0, activeTicks = 0;
   bool watchdogAnomaly = false;
@@ -313,12 +358,16 @@ class Observer : public rclcpp::Node {
     Postural message;
     Clock::time_point received;
   };
+  struct TimedPosturalTelemetry {
+    wolf_msgs::msg::PosturalTask message;
+    Clock::time_point received;
+    unsigned contactMode;
+  };
 
   Observer(const std::string& testNamespace, Core& controller)
-      : Node("integration_observer", testNamespace), core_(&controller) {
+      : Node("integration_observer", testNamespace), core_(&controller),
+        feet_(wolf_controller::mpc_contract::canonicalLegOrder(controller.getRobotModel()->getFootNames())) {
     mode = create_client<ModeService>("wolf_controller/set_control_mode");
-    gait = create_publisher<std_msgs::msg::String>("wolf_planner/gait", 1);
-    velocityCommand = create_publisher<geometry_msgs::msg::Twist>("wolf_planner/twist", 1);
     observation = create_subscription<wolf_msgs::msg::MpcObservation>("wolf_controller/mpc_observation", 1,
       [this](wolf_msgs::msg::MpcObservation::ConstSharedPtr msg) {
         require(msg->state.value.size() == 24 && msg->input.value.size() == 24, "Real controller observation dimensions");
@@ -329,7 +378,7 @@ class Observer : public rclcpp::Node {
         lastObservationTime = msg->time;
         ++observations;
       });
-    for (const auto& name : kFeet) {
+    for (const auto& name : feet_) {
       cartesian.push_back(create_subscription<Cartesian>("wolf_controller/reference/" + name, 1,
         [this, name](Cartesian::ConstSharedPtr msg) { recordPose(name, *msg); ++references; }));
       wrenches.push_back(create_subscription<Wrench>("wolf_controller/reference/" + name + "_wrench", 1,
@@ -344,14 +393,14 @@ class Observer : public rclcpp::Node {
     contacts = create_subscription<Contacts>("wolf_controller/reference/contacts", 1,
       [this](Contacts::ConstSharedPtr msg) {
         require(msg->name.size() == 4 && msg->des_contact.size() == 4 &&
-                std::set<std::string>(msg->name.begin(), msg->name.end()) == std::set<std::string>(kFeet.begin(), kFeet.end()),
+                std::set<std::string>(msg->name.begin(), msg->name.end()) == std::set<std::string>(feet_.begin(), feet_.end()),
                 "Reference contact names/dimensions");
         planned = *msg;
         lastContactReceipt = Clock::now();
         unsigned mode = 0;
         const std::array<unsigned, 4> bits{8, 2, 4, 1};
         for (std::size_t i = 0; i < bits.size(); ++i) {
-          const auto j = std::find(kFeet.begin(), kFeet.end(), msg->name[i]) - kFeet.begin();
+          const auto j = std::find(feet_.begin(), feet_.end(), msg->name[i]) - feet_.begin();
           if (msg->des_contact[i]) mode |= bits[j];
         }
         publishedModes.insert(mode);
@@ -363,38 +412,77 @@ class Observer : public rclcpp::Node {
                 "Postural reference names/dimensions");
         posture = *msg;
         remember(postureHistory, TimedPostural{*msg, Clock::now()});
+        matchPosturalReferences();
       });
     actualPostural = create_subscription<wolf_msgs::msg::PosturalTask>("wolf_controller/postural", 1,
       [this](wolf_msgs::msg::PosturalTask::ConstSharedPtr msg) {
         if (core_->getControlMode() != Core::EXT) return;
-        for (const auto& recorded : postureHistory) {
-          const auto& reference = recorded.message;
-          bool matched = reference.name.size() == 12;
-          bool changed = false;
-          for (std::size_t i = 0; matched && i < reference.name.size(); ++i) {
-            const auto joint = std::find(msg->name.begin(), msg->name.end(), reference.name[i]);
-            if (joint == msg->name.end()) { matched = false; break; }
-            const auto j = static_cast<std::size_t>(joint - msg->name.begin());
-            matched = j < msg->position_reference.size() && j < msg->velocity_reference.size() &&
-                std::abs(msg->position_reference[j] - reference.positions[i]) < 1e-8 &&
-                std::abs(msg->velocity_reference[j] - reference.velocities[i]) < 1e-8;
-            const int modelIndex = core_->getRobotModel()->getJointIndex(reference.name[i]);
-            require(modelIndex >= 6 && modelIndex < 18, "Postural reference contains an unknown actuated joint");
-            changed |= std::abs(reference.positions[i] - core_->getRobotModel()->getStandUpJointPostion()(modelIndex)) > 1e-6 ||
-                       std::abs(reference.velocities[i]) > 1e-6;
-          }
-          if (matched) {
-            ++matchedPostural;
-            if (changed && (actualContactMode() == 9 || actualContactMode() == 6)) ++matchedPosturalChanges;
-            lastAdoptedPosturalReceipt = recorded.received;
-            break;
-          }
-        }
+        remember(actualPostureHistory, TimedPosturalTelemetry{*msg, Clock::now(), actualContactMode()});
+        matchPosturalReferences();
       });
   }
 
+  void matchPosturalReferences() {
+    if (core_->getControlMode() != Core::EXT) return;
+    // The executor may deliver task telemetry before its corresponding input
+    // reference. Correlate in both callback orders using bounded histories;
+    // receiving a late match never refreshes either message's original age.
+    for (auto actual = actualPostureHistory.begin(); actual != actualPostureHistory.end();) {
+      bool matched = false;
+      const auto& msg = actual->message;
+      for (const auto& recorded : postureHistory) {
+        const auto& reference = recorded.message;
+        matched = reference.name.size() == 12;
+        bool changed = false;
+        for (std::size_t i = 0; matched && i < reference.name.size(); ++i) {
+          const auto joint = std::find(msg.name.begin(), msg.name.end(), reference.name[i]);
+          if (joint == msg.name.end()) { matched = false; break; }
+          const auto j = static_cast<std::size_t>(joint - msg.name.begin());
+          matched = j < msg.position_reference.size() && j < msg.velocity_reference.size() &&
+              std::abs(msg.position_reference[j] - reference.positions[i]) < 1e-8 &&
+              std::abs(msg.velocity_reference[j] - reference.velocities[i]) < 1e-8;
+          const int modelIndex = core_->getRobotModel()->getJointIndex(reference.name[i]);
+          require(modelIndex >= 6 && modelIndex < 18, "Postural reference contains an unknown actuated joint");
+          changed |= std::abs(reference.positions[i] - core_->getRobotModel()->getStandUpJointPostion()(modelIndex)) > 1e-6 ||
+                     std::abs(reference.velocities[i]) > 1e-6;
+        }
+        if (!matched) continue;
+        ++matchedPostural;
+        if (changed && (actual->contactMode == 9 || actual->contactMode == 6)) ++matchedPosturalChanges;
+        lastAdoptedPosturalReceipt = std::max(lastAdoptedPosturalReceipt,
+            std::min(recorded.received, actual->received));
+        break;
+      }
+      if (matched) actual = actualPostureHistory.erase(actual);
+      else ++actual;
+    }
+  }
+
+  void clearReferenceEvidence() {
+    poses.clear();
+    forces.clear();
+    posture = {};
+    planned = {};
+    poseHistory.clear();
+    forceHistory.clear();
+    postureHistory.clear();
+    actualPostureHistory.clear();
+    matchedPoses.clear();
+    matchedForces.clear();
+    matchedPoseChanges.clear();
+    matchedForceChanges.clear();
+    baselineForces.clear();
+    publishedModes.clear();
+    adoptedModes.clear();
+    matchedPostural = 0;
+    matchedPosturalChanges = 0;
+    zeroSwingForces = 0;
+    lastContactReceipt = {};
+    lastAdoptedPosturalReceipt = {};
+  }
+
   void setStandingBaseline() {
-    for (const auto& foot : kFeet) baselinePoses[foot] = core_->getRobotModel()->getFootPoseInWorld(foot);
+    for (const auto& foot : feet_) baselinePoses[foot] = core_->getRobotModel()->getFootPoseInWorld(foot);
     baselinePoses["waist"] = core_->getRobotModel()->getBasePoseInWorld();
   }
 
@@ -425,7 +513,7 @@ class Observer : public rclcpp::Node {
         }
       }
     };
-    for (const auto& name : kFeet) {
+    for (const auto& name : feet_) {
       matchPose(name, id->getFootTasks().at(name));
       const auto& actual = id->getWrenchTasks().at(name)->reference();
       for (const auto& msg : forceHistory[name]) {
@@ -454,24 +542,34 @@ class Observer : public rclcpp::Node {
 
   bool everyReferenceApplied() const {
     if (matchedPostural == 0) return false;
-    for (const auto& name : kFeet) {
+    for (const auto& name : feet_) {
       if (!matchedPoses.count(name) || !matchedForces.count(name)) return false;
     }
     return matchedPoses.count("waist") != 0;
   }
 
-  bool changedReferencesApplied() const {
+  bool changedReferencesApplied(unsigned supportMode = 0) const {
     if (matchedPosturalChanges == 0 || !matchedPoseChanges.count("waist")) return false;
-    for (const auto& name : kFeet)
-      if (!matchedPoseChanges.count(name) || !matchedForceChanges.count(name)) return false;
+    const std::array<unsigned, 4> bits{8, 2, 4, 1};
+    for (std::size_t i = 0; i < feet_.size(); ++i) {
+      if (!(supportMode & bits[i]) && !matchedPoseChanges.count(feet_[i])) return false;
+      if (!matchedForceChanges.count(feet_[i])) return false;
+    }
     return true;
+  }
+
+  void reportChanges() const {
+    std::cerr << "Changed reference receipts: postural=" << matchedPosturalChanges;
+    for (const auto& item : matchedPoseChanges) std::cerr << " pose/" << item.first << '=' << item.second;
+    for (const auto& item : matchedForceChanges) std::cerr << " force/" << item.first << '=' << item.second;
+    std::cerr << " zero_swing=" << zeroSwingForces << '\n';
   }
 
   unsigned actualContactMode() const {
     unsigned mode = 0;
     const std::array<unsigned, 4> bits{8, 2, 4, 1};
-    for (std::size_t i = 0; i < kFeet.size(); ++i)
-      if (core_->getIDProblem()->isContactEnabled(kFeet[i])) mode |= bits[i];
+    for (std::size_t i = 0; i < feet_.size(); ++i)
+      if (core_->getIDProblem()->isContactEnabled(feet_[i])) mode |= bits[i];
     return mode;
   }
 
@@ -489,8 +587,6 @@ class Observer : public rclcpp::Node {
     remember(poseHistory[name], msg);
   }
   rclcpp::Client<ModeService>::SharedPtr mode;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr gait;
-  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr velocityCommand;
   rclcpp::Subscription<wolf_msgs::msg::MpcObservation>::SharedPtr observation;
   std::vector<rclcpp::Subscription<Cartesian>::SharedPtr> cartesian;
   std::vector<rclcpp::Subscription<Wrench>::SharedPtr> wrenches;
@@ -502,6 +598,7 @@ class Observer : public rclcpp::Node {
   std::map<std::string, std::deque<Cartesian>> poseHistory;
   std::map<std::string, std::deque<Wrench>> forceHistory;
   std::deque<TimedPostural> postureHistory;
+  std::deque<TimedPosturalTelemetry> actualPostureHistory;
   std::map<std::string, std::size_t> matchedPoses, matchedForces;
   std::map<std::string, std::size_t> matchedPoseChanges, matchedForceChanges;
   std::map<std::string, Eigen::Affine3d> baselinePoses;
@@ -515,6 +612,7 @@ class Observer : public rclcpp::Node {
   double lastObservationTime = 0.0;
  private:
   Core* core_;
+  const std::vector<std::string> feet_;
 };
 
 template<class Predicate, class Tick>
@@ -539,146 +637,14 @@ bool requestMode(Observer& observer, const std::string& name,
   return response.get()->success;
 }
 
-/** A deterministic command source for isolating the actual WBID receiver gate. */
-class ScriptedReferences : public rclcpp::Node {
- public:
-  ScriptedReferences(const std::string& testNamespace, Core& core)
-      : Node("scripted_references", testNamespace), core_(core) {
-    for (const auto& foot : kFeet) {
-      posePublishers_[foot] = create_publisher<Cartesian>("wolf_controller/reference/" + foot, 1);
-      forcePublishers_[foot] = create_publisher<Wrench>("wolf_controller/reference/" + foot + "_wrench", 1);
-    }
-    posePublishers_["waist"] = create_publisher<Cartesian>("wolf_controller/reference/waist", 1);
-    postural_ = create_publisher<Postural>("wolf_controller/reference/postural", 1);
-    contacts_ = create_publisher<Contacts>("wolf_controller/reference/contacts", 1);
-  }
+#include "stream_loss_gate.h"
 
-  void publish(unsigned mode, bool omitLfWrench = false) {
-    ++publications_;
-    const std::array<unsigned, 4> bits{8, 2, 4, 1};
-    const auto header = [this] {
-      std_msgs::msg::Header value;
-      value.frame_id = "world";
-      value.stamp = now();
-      return value;
-    }();
-    unsigned supporting = 0;
-    for (unsigned bit : bits) if (mode & bit) ++supporting;
-    require(supporting > 0, "Scripted fixture needs support contacts");
-    for (std::size_t i = 0; i < kFeet.size(); ++i) {
-      const auto& foot = kFeet[i];
-      const auto pose = core_.getRobotModel()->getFootPoseInWorld(foot);
-      Cartesian reference;
-      reference.header = header;
-      reference.pose.position.x = pose.translation().x() + 0.001 * (i + 1);
-      reference.pose.position.y = pose.translation().y();
-      reference.pose.position.z = pose.translation().z() + ((mode & bits[i]) ? 0.0 : 0.01);
-      const Eigen::Quaterniond rotation(pose.linear());
-      reference.pose.orientation.x = rotation.x(); reference.pose.orientation.y = rotation.y();
-      reference.pose.orientation.z = rotation.z(); reference.pose.orientation.w = rotation.w();
-      reference.twist.linear.x = 0.002 * (i + 1);
-      posePublishers_.at(foot)->publish(reference);
-      Wrench force;
-      force.header = header;
-      force.wrench.force.z = (mode & bits[i]) ? core_.getRobotModel()->getMass() * 9.81 / supporting : 0.0;
-      if (!omitLfWrench || foot != "lf_foot") forcePublishers_.at(foot)->publish(force);
-    }
-    Cartesian base;
-    base.header = header;
-    const auto pose = core_.getRobotModel()->getBasePoseInWorld();
-    base.pose.position.x = pose.translation().x(); base.pose.position.y = pose.translation().y();
-    base.pose.position.z = pose.translation().z() + 0.001;
-    const Eigen::Quaterniond rotation(pose.linear());
-    base.pose.orientation.x = rotation.x(); base.pose.orientation.y = rotation.y();
-    base.pose.orientation.z = rotation.z(); base.pose.orientation.w = rotation.w();
-    base.twist.angular.z = 0.002;
-    posePublishers_.at("waist")->publish(base);
-    Postural posture;
-    posture.header = header;
-    posture.name = core_.getRobotModel()->getJointNames();
-    std::reverse(posture.name.begin(), posture.name.end());  // Exercise name-based reordering.
-    for (const auto& name : posture.name) {
-      const int index = core_.getRobotModel()->getJointIndex(name);
-      // Unique values let the dropout gate distinguish continued adoption from
-      // repeated telemetry of an old reference while other channels advance.
-      posture.positions.push_back(core_.getRobotModel()->getStandUpJointPostion()(index) +
-                                  0.001 + 1e-6 * publications_);
-      posture.velocities.push_back(0.002);
-    }
-    postural_->publish(posture);
-    Contacts contacts;
-    contacts.header = header;
-    contacts.name = {"rh_foot", "lf_foot", "rf_foot", "lh_foot"};
-    for (const auto& foot : contacts.name) {
-      const auto i = std::find(kFeet.begin(), kFeet.end(), foot) - kFeet.begin();
-      contacts.des_contact.push_back((mode & bits[i]) != 0);
-    }
-    contacts_->publish(contacts);
-  }
- private:
-  Core& core_;
-  std::map<std::string, rclcpp::Publisher<Cartesian>::SharedPtr> posePublishers_;
-  std::map<std::string, rclcpp::Publisher<Wrench>::SharedPtr> forcePublishers_;
-  rclcpp::Publisher<Postural>::SharedPtr postural_;
-  rclcpp::Publisher<Contacts>::SharedPtr contacts_;
-  std::size_t publications_ = 0;
-};
-
-void runScriptedReceiverGate(const std::string& testNamespace, ControllerFixture& controller,
-                            Observer& observer, rclcpp::executors::SingleThreadedExecutor& executor) {
-  auto source = std::make_shared<ScriptedReferences>(testNamespace, *controller.core);
-  executor.add_node(source);
-  spinUntil(executor, [&] { return controller.core->getIDProblem()->externalMpcReferencesReady(0.5); },
-            [&] { source->publish(15); }, 5.0, "actual WBID receives all scripted references");
-  require(!requestMode(observer, "MPC", executor), "MPC entered before controller-thread contact adoption");
-  controller.wrapper->updateExternalReferences();
-  require(requestMode(observer, "MPC", executor), "MPC refused complete controller-adopted references");
-  std::cout << "PASS complete WBID receipts require actual controller-thread adoption before MPC entry" << std::endl;
-  for (unsigned mode : {15u, 9u, 6u}) {
-    const auto initialTicks = controller.activeTicks;
-    spinUntil(executor, [&] { return observer.adoptedModes.count(mode) && observer.everyReferenceApplied() &&
-                                    controller.activeTicks >= initialTicks + 8; },
-      [&] {
-        source->publish(mode);
-        controller.sample(controller.up, controller.core->getRobotModel()->getStandUpHeight());
-        controller.tick();
-        require(controller.core->getStateMachine()->getCurrentState() == StateMachine::ACTIVE,
-                "Controller left ACTIVE during scripted WBID receiver gate");
-        observer.checkAdoptedTasks(controller);
-      }, 3.0, "scripted named contact mode " + std::to_string(mode));
-    std::cout << "PASS actual WBID contact mode " << mode << " with finite torques" << std::endl;
-  }
-  require(observer.changedReferencesApplied() && observer.zeroSwingForces > 0,
-          "Scripted gate did not apply changed task values and swing-force constraints");
-  std::cout << "PASS shuffled names: STANCE and both diagonals, changed references, finite torques and zero swing forces" << std::endl;
-  controller.reportSolverAudit();
-  spinUntil(executor, [&] { return controller.watchdogAnomaly; },
-    [&] { source->publish(6, true); controller.tick(); }, 3.0, "single wrench stream loss");
-  require(controller.core->getRequestedControlMode() == Core::WPG && age(observer.lastContactReceipt) < 0.1,
-          "Selective dropout did not stop EXT while contacts remained fresh");
-  require(!controller.core->getIDProblem()->getWrenchTasks().at("lf_foot")->hasFreshExternalReference(500000000),
-          "Omitted wrench unexpectedly remained fresh");
-  auto* id = controller.core->getIDProblem();
-  for (const auto& foot : kFeet) {
-    require(id->getFootTasks().at(foot)->hasFreshExternalReference(500000000),
-            "Cartesian reference also expired during selective LF wrench dropout: " + foot);
-    if (foot != "lf_foot")
-      require(id->getWrenchTasks().at(foot)->hasFreshExternalReference(500000000),
-              "Another wrench reference expired during selective LF wrench dropout: " + foot);
-  }
-  require(id->getWaistTask()->hasFreshExternalReference(500000000) &&
-          age(observer.lastAdoptedPosturalReceipt) < 0.1,
-          "Waist or actual postural adoption also became stale during selective LF wrench dropout");
-  std::cout << "PASS omitted LF wrench triggers ANOMALY while planned contacts and other references continue" << std::endl;
-  executor.remove_node(source);
-}
-
-void run(const std::string& plannerType) {
+void run(const std::string& plannerType, const ModelFiles& files, std::size_t missingStream = 0) {
   require(plannerType == "default" || plannerType == "adaptive" || plannerType == "controller",
           "Expected default, adaptive, or controller");
-  const auto model = std::filesystem::path(WOLF_PLANNER_SOURCE_DIR) / "wolf_planner/config/robots/spot";
+  const auto& model = files.config;
   const auto testNamespace = "/wolf_planner_controller_validation_" + std::to_string(Clock::now().time_since_epoch().count());
-  ControllerFixture controller(testNamespace, model);
+  ControllerFixture controller(testNamespace, files);
   controller.checkBulkJointState();
   auto observer = std::make_shared<Observer>(testNamespace, *controller.core);
   rclcpp::executors::SingleThreadedExecutor executor;
@@ -691,7 +657,8 @@ void run(const std::string& plannerType) {
   require(!requestMode(*observer, "MPC", executor), "MPC entered ACTIVE without references");
   std::cout << "PASS guarded MPC service rejects inactive and missing-reference entry" << std::endl;
   if (plannerType == "controller") {
-    runScriptedReceiverGate(testNamespace, controller, *observer, executor);
+    runScriptedReceiverGate(testNamespace, controller, *observer, executor,
+                            referenceStreamNames(controller.feet).at(missingStream));
     std::cout << "NATIVE_CONTROLLER_RECEIVER PASS active_ticks=" << controller.activeTicks << std::endl;
     return;
   }
@@ -700,17 +667,20 @@ void run(const std::string& plannerType) {
   const auto testDir = std::filesystem::path(WOLF_PLANNER_TEST_DIR);
   auto task = readFile(model / "task.info");
   task = std::regex_replace(task, std::regex("modelFolderCppAd\\s+[^\\n]+"),
-                            "modelFolderCppAd " + (testDir / "codegen/spot").string());
+                            "modelFolderCppAd " + (testDir / "codegen" / model.filename()).string());
   task = std::regex_replace(task, std::regex("(printSolverStatistics\\s+)true"), "$1false");
   task = std::regex_replace(task, std::regex("(verboseCppAd\\s+)true"), "$1false");
-  const auto taskFile = testDir / "spot_task.info";
+  const auto taskFile = testDir / (model.filename().string() + "_task.info");
   std::ofstream(taskFile) << task;
   rclcpp::NodeOptions options;
   options.parameter_overrides({rclcpp::Parameter("task_file", taskFile.string()),
-    rclcpp::Parameter("urdf_file", (model / "spot.urdf").string()),
+    rclcpp::Parameter("codegen_cache_directory", (testDir / "codegen").string()),
+    rclcpp::Parameter("urdf_file", files.plannerUrdf().string()),
     rclcpp::Parameter("reference_file", (model / "reference.info").string()),
     rclcpp::Parameter("gait_file", (model / "gait.info").string()),
     rclcpp::Parameter("planner_type", plannerType), rclcpp::Parameter("autostart", true),
+    rclcpp::Parameter("allow_goal_commands", false), rclcpp::Parameter("velocity_gait", "trot"),
+    rclcpp::Parameter("idle_gait", "stance"),
     rclcpp::Parameter("visualize", false), rclcpp::Parameter("startup_timeout", 20.0),
     rclcpp::Parameter("observation_timeout", 0.5)});
   auto node = std::make_shared<rclcpp::Node>("wolf_planner", testNamespace, options);
@@ -732,23 +702,20 @@ void run(const std::string& plannerType) {
 
   bool walking = false;
   auto checkedTick = [&] {
-    if (walking) {
-      geometry_msgs::msg::Twist velocity;
-      velocity.linear.x = 0.03;
-      velocity.angular.z = 0.05;
-      observer->velocityCommand->publish(velocity);
-    }
+    std::array<double, 6> selected{};
+    if (walking) { selected[0] = 0.06; selected[5] = 0.05; }
+    // Exercise the real selected-command publisher. Device priority arbitration
+    // is covered independently by the controller's actual plugin/DDS tests.
+    controller.wrapper->publishSelectedTwist(selected);
     tick();
     observer->checkAdoptedTasks(controller);
   };
   spinUntil(executor, [&] { return observer->everyReferenceApplied() && observer->adoptedModes.count(15); },
             checkedTick, 5.0, "every real Cartesian, wrench and named postural task applies planner references");
   std::cout << "PASS five Cartesian tasks, four wrench tasks, named postural task and STANCE contact adoption" << std::endl;
-  std_msgs::msg::String gait;
-  gait.data = "standing_trot";
-  require(observer->gait->get_subscription_count() > 0, "Planner gait command subscriber missing");
+  require(node->count_subscribers(testNamespace + "/wolf_planner/gait") == 0,
+          "Managed planner exposed a manual gait bypass");
   walking = true;
-  observer->gait->publish(gait);
   spinUntil(executor, [&] { return observer->adoptedModes.count(9) && observer->adoptedModes.count(6) &&
                                   observer->changedReferencesApplied(); },
             checkedTick, 15.0, "named LF/RH and RF/LH diagonal contact adoption by WBID");
@@ -756,6 +723,18 @@ void run(const std::string& plannerType) {
   std::cout << "PASS both diagonal WBID contact sets, changed foot/postural/force references, finite torques, zero swing forces; checks="
             << observer->zeroSwingForces << std::endl;
   controller.reportSolverAudit();
+
+  walking = false;
+  const auto stoppingTicks = controller.activeTicks;
+  spinUntil(executor, [&] { return observer->actualContactMode() == 15 &&
+                                  controller.activeTicks >= stoppingTicks + 10; },
+            checkedTick, 15.0, "zero selected command schedules stance in real WBID");
+  const auto stoppedSwingChecks = observer->zeroSwingForces;
+  walking = true;
+  spinUntil(executor, [&] { return observer->zeroSwingForces > stoppedSwingChecks + 20 &&
+                                  observer->actualContactMode() != 15; },
+            checkedTick, 15.0, "fresh selected command restarts the managed gait");
+  std::cout << "PASS real selected Twist publisher starts trot, zero returns WBID to stance, fresh command restarts" << std::endl;
 
   planner.reset();
   executor.remove_node(node);
@@ -772,9 +751,13 @@ int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   int status = 0;
 #ifdef WOLF_GATE_CONTROLLER_ONLY
-  try { run("controller"); }
+  try {
+    const auto files = modelFiles(argc, argv, 1);
+    for (std::size_t stream = 0; stream < kReferenceStreamCount; ++stream) run("controller", files, stream);
+    std::cout << "REFERENCE_STREAM_MATRIX PASS cases=" << kReferenceStreamCount << std::endl;
+  }
 #else
-  try { run(argc > 1 ? argv[1] : "default"); }
+  try { run(argc > 1 ? argv[1] : "default", modelFiles(argc, argv, argc > 1 ? 2 : 1)); }
 #endif
   catch (const std::exception& error) { std::cerr << "NATIVE_CONTROLLER_SMOKE FAIL: " << error.what() << std::endl; status = 1; }
   rclcpp::shutdown();

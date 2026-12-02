@@ -18,7 +18,7 @@ using namespace legged_robot;
 class TerrainEstimationReceiver final : public SolverSynchronizedModule {
  public:
   TerrainEstimationReceiver(const rclcpp::Node::SharedPtr& node,
-      std::shared_ptr<TerrainEstimator> estimator, const std::string& robotName,
+      std::shared_ptr<TerrainEstimator> estimator,
       const std::string& worldFrame = "world");
 
   void preSolverRun(scalar_t initTime, scalar_t finalTime, const vector_t& currentState,

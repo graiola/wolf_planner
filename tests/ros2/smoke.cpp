@@ -57,7 +57,11 @@ class SyntheticController final : public rclcpp::Node {
           ++mpcRequests;
           response->success = receipts.size() == 11 && std::all_of(receipts.begin(), receipts.end(),
             [](const auto& item) { return age(item.second) < 0.5; });
-          if (response->success) mode = "EXT";
+          if (response->success && admissionOnlyRequests > 0) {
+            --admissionOnlyRequests;  // Accepted into a queue, then rejected before a control tick.
+          } else if (response->success) {
+            mode = "EXT";
+          }
         } else {
           response->success = request->data == "WPG";
           if (response->success) { ++wpgRequests; mode = "WPG"; }
@@ -101,6 +105,7 @@ class SyntheticController final : public rclcpp::Node {
   std::string mode = "WPG";
   bool active = true;
   bool malformed = false;
+  std::size_t admissionOnlyRequests = 1;
   std::size_t referenceCount = 0, normalizedCount = 0, mpcRequests = 0, wpgRequests = 0;
   std::map<std::string, Clock::time_point> receipts;
 
@@ -172,24 +177,38 @@ void run(const std::string& plannerType) {
   std::ofstream(taskFile) << task;
   const auto testNamespace = "/wolf_planner_native_validation_" + std::to_string(Clock::now().time_since_epoch().count());
   auto controller = std::make_shared<SyntheticController>(testNamespace, taskFile);
+  controller->active = false;
+  constexpr double startupTimeout = 2.0;
   rclcpp::NodeOptions options;
   options.parameter_overrides({rclcpp::Parameter("task_file", taskFile.string()),
+    rclcpp::Parameter("codegen_cache_directory", (testDir / "codegen").string()),
     rclcpp::Parameter("urdf_file", (model / "spot.urdf").string()),
     rclcpp::Parameter("reference_file", (model / "reference.info").string()),
     rclcpp::Parameter("gait_file", (model / "gait.info").string()),
     rclcpp::Parameter("planner_type", plannerType),
     rclcpp::Parameter("autostart", true), rclcpp::Parameter("visualize", false),
-    rclcpp::Parameter("startup_timeout", 20.0), rclcpp::Parameter("observation_timeout", 0.5)});
+    rclcpp::Parameter("allow_goal_commands", false),
+    rclcpp::Parameter("startup_timeout", startupTimeout), rclcpp::Parameter("observation_timeout", 0.5)});
   auto node = std::make_shared<rclcpp::Node>("wolf_planner", testNamespace, options);
   wolf_planner::WolfPlannerRos planner(node);
   require(planner.init(), "Planner initialization failed");
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(controller);
   executor.add_node(node);
+  const auto idleStart = Clock::now();
+  spinUntil(executor, [&] { return age(idleStart) > startupTimeout + 0.25; },
+            startupTimeout + 1.0, "operator wait before ACTIVE posture");
+  require(controller->referenceCount == 0 && controller->mpcRequests == 0 && controller->wpgRequests == 0,
+          "Autostart acted or faulted before the operator reached ACTIVE posture");
+  controller->active = true;
   spinUntil(executor, [&] { return controller->mode == "EXT" && controller->referenceCount >= 25; },
             25.0, "initial valid policy and guarded activation");
   require(controller->normalizedCount > 0, "Normalized observation publisher missing");
-  std::cout << "PASS valid policy, guarded activation, all eleven named reference channels, finite vectors and unit quaternions\n";
+  require(controller->mpcRequests >= 2,
+          "Planner treated admitted request as applied mode and failed to retry");
+  require(node->count_subscribers(testNamespace + "/wolf_planner/goal") == 0,
+          "Managed planner exposed a pose-goal input that bypasses controller arbitration");
+  std::cout << "PASS operator wait beyond startup timeout, valid policy, guarded activation, all eleven named reference channels, finite vectors and unit quaternions\n";
 
   auto previousRequests = controller->wpgRequests;
   controller->malformed = true;

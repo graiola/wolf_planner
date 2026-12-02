@@ -15,8 +15,6 @@ class TerrainEstimator {
 
   TerrainEstimator();
 
-  void update();
-
   void setTerrainNormal(const vector3_t &terrainNormal);
 
   void setTerrainCenter(const vector3_t& terrainCenter);

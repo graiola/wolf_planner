@@ -23,13 +23,21 @@ controller publishers are exercised.
 | Assembled QP | An observation-only solver wrapper forwards the unchanged problem to real qpOASES. It checks that released contacts have exact zero force-variable bounds, EXT stance retains its prior unbounded force variables, and WPG stance keeps its configured minima and caps. |
 | Changing references | Each foot must adopt a nontrivial pose/twist while its contact is disabled. Waist, postural and force changes must match during diagonal support, so unchanged standing defaults cannot satisfy the test. |
 | Planner dropout | Destroying the real planner while the controller continues updating triggers the production watchdog's `ANOMALY` action and cancels the `EXT` request. |
-| Single-channel dropout | The independent receiver gate omits only the LF wrench. That task must expire while the other eight directly accessible tasks remain fresh, recent postural references are still adopted, and contacts continue arriving. The real watchdog must stop `EXT`. |
+| Eleven-stream dropout matrix | A fresh controller fixture independently omits each of the four foot Cartesian references, four foot wrenches, waist, postural and contact schedule. Immediately before the watchdog, the omitted channel must approach its 0.5 s expiry while every other channel remains fresh; postural freshness uses actual adopted telemetry. Each fault must produce `ANOMALY`/WPG and reject stale MPC restart. |
+| Rearm after each dropout | The same faulted controller instance is explicitly rearmed, traverses the real stand-up path again and rejects stale entry while `ACTIVE`. A new complete reference set must pass the controller-thread contact-adoption guard and actually restore `EXT` with finite torques. |
+| Managed commands | The real controller wrapper publishes its selected Twist. The real planner automatically selects trot, zero commands return real WBID to stance, and fresh motion commands restart stepping. Raw device priority arbitration has its separate controller plugin/DDS gate. |
 
 The planner cases run both `default` and `adaptive`. Their initial standing phase
-is followed by the `standing_trot` command and a small base command of 0.03 m/s
-forward and 0.05 rad/s yaw. Reference histories are bounded to 32 messages to
+is followed by a selected base command of 0.06 m/s forward and 0.05 rad/s yaw.
+The planner's automatic `trot` selection is enabled; standalone goal and gait
+subscriptions are disabled. Each diagonal waits for actual changed-reference
+delivery instead of assuming a fixed number of controller cycles is enough.
+Reference histories are bounded to 32 messages to
 accommodate executor ordering; matching is against values exposed by the real
-WBID tasks, not just receipt counters.
+WBID tasks, not just receipt counters. Postural correlation accepts either
+callback order and retains the original timestamps of both messages. A later
+match cannot refresh old evidence. Rearm clears the retained evidence and
+requires every task to adopt the new source again.
 
 ## Build and run
 
@@ -62,9 +70,12 @@ ROS_LOCALHOST_ONLY=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
   ctest --test-dir build/ros2-controller-receiver --output-on-failure
 ```
 
-This registers `wolf_controller_receiver` with a 50-second timeout. Its executable
-is named `wolf_controller_bootstrap`; it now includes the full scripted receiver
-and selective-dropout checks as well as the initial stand-up checks. In the full
+This registers `wolf_controller_receiver` with a 180-second timeout. Its executable
+is named `wolf_controller_bootstrap`; it includes the full scripted receiver
+and eleven-stream dropout matrix as well as stand-up and rearm checks. Every
+case gets a fresh core, then exercises reuse of that same instance after its
+fault; the final `REFERENCE_STREAM_MATRIX PASS cases=11` line requires every
+case to complete. In the full
 build the same target is available explicitly but excluded from the default
 build.
 
@@ -75,30 +86,47 @@ for the authentic Spot SRDF, license declaration and numerical parameter source.
 ### One coherent numerical ABI
 
 All libraries loaded into this test process must agree on Eigen, Boost,
-Pinocchio, HPP-FCL and URDFDOM ABIs. In the migration validation environment,
-the controller SDK used URDFDOM 6 while an earlier planner underlay used
-URDFDOM 3. Their `urdf::JointLimits` headers had different sizes, despite
-overlapping exported parser symbols. Loading both was not a valid integration
-configuration.
+Pinocchio, HPP-FCL and URDFDOM ABIs. Build the pinned numerical pair with the
+[planner-owned installer](../../wolf_planner_mpc/README.md), using the same
+base toolchain as the controller and sourcing its `setup.bash` before the
+planner workspace. The installer records source revisions, compatibility
+patches, build configuration and runtime library resolution. Check recursive
+`ldd` output for one intended URDFDOM generation and no unresolved libraries.
 
-The coherent migration underlay rebuilds official Pinocchio 2.7 against the
-controller SDK's URDFDOM 6, retaining Eigen 3.4.1, Boost 1.83 and HPP-FCL 2.4.4,
-then rebuilds all planner libraries against it. Use that overlay before the
-older numerical prefixes in both CMake discovery and runtime library lookup.
-Check the executable's recursive `ldd` output: it must resolve the new Pinocchio
-library and only the intended URDFDOM major version, with no missing libraries.
-The environment-specific dependency cache selects those exact packages. If it
-sets `Boost_NO_BOOST_CMAKE=ON`, override that option to `OFF` after loading the
-cache so the pinned Boost config package is used.
+The 2026-11-24 historical integration exposed both an incompatible mixed
+URDFDOM environment and unrelated fixture/production memory bugs; their
+individual diagnoses and fixes remain in the dated validation record. That
+old mixed-prefix recipe is not the supported build procedure.
 
-This ABI mismatch was verified independently; it is not the diagnosis of the
-initial harness heap corruption. The initial harness incorrectly supplied
-generalized coordinates to the bulk joint helper, and that helper also
-unconditionally iterated past its actuated range. The fixture now uses indexed
-setters and checks measured model joints on every update. The production bulk
-helper is fixed and has the explicit regression above. A separate incorrect
-polymorphic trajectory deletion was fixed by adding the missing virtual base
-destructor; dependent controller libraries must be rebuilt after that ABI change.
+### Description-owned robot models
+
+The default CTests use the bundled Spot fixture. The same executables can test
+a description-owned model without copying private assets into this repository:
+
+```sh
+build/ros2-controller/wolf_planner_controller_smoke default \
+  --robot-config /path/to/vision60 \
+  --controller-urdf /path/to/vision60-controller.urdf \
+  --srdf /path/to/vision60.srdf \
+  --controller-params /path/to/vision60_description/params/ros2_control.yaml
+```
+
+The robot configuration directory contains `<directory-name>.urdf`, `task.info`,
+`reference.info` and `gait.info`. It supplies the planner's generated rigid-body
+model. The controller URDF may additionally contain its floating-base joints;
+its physical links, sensor payload and inertias must match the planner model.
+Stand-up/down joint positions and height come from the supplied model/SRDF,
+and the controller model supplies contact names in its canonical contract order.
+Custom models require all three companion paths so a missing input cannot
+silently reuse Spot semantics. Run `adaptive` as well as `default`; the
+receiver-only executable accepts the same model options without a plugin name.
+
+The custom controller YAML supplies the real gains and task types. Fixture
+overrides select deterministic measured position/orientation, disable reflexes,
+set the three sensor filters to 30 Hz for the 200 Hz test clock, choose qpOASES
+and set the reference timeout to 0.5 s. These deliberate measurement and clock
+choices remain a software integration fixture, not a simulator or physical
+controller tuning qualification.
 
 ## Qualification boundary
 
@@ -120,11 +148,15 @@ environments where cross-process DDS interface enumeration is unavailable, but
 does not establish cross-process discovery or network behavior. Simulation and
 hardware qualification remain separate gates.
 
-## Recorded migration validation
+## Historical migration validation — 2026-11-24
+
+Current ROS 2 Jazzy results and the managed Vision60 model identity are recorded
+in [ROS2_ONLY_VALIDATION.md](../../docs/ROS2_ONLY_VALIDATION.md). The following
+results belong to the earlier source generation.
 
 The first complete native run on 2026-11-24 passed all three cases against the
 corrected controller/core/WBID candidates and the coherent ROS 2 Humble numerical
-underlay described above:
+underlay in [the historical validation record](../../docs/VALIDATION.md):
 
 | Case | Result | Elapsed time | Additional evidence |
 | --- | --- | --- | --- |

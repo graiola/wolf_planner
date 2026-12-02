@@ -23,6 +23,15 @@ void require(bool condition, const std::string& description) {
   if (!condition) throw std::runtime_error(description);
 }
 
+void testExecutableIdentity(const char* executable) {
+  const auto absolute = std::filesystem::canonical(executable).string();
+  std::string observed;
+  // Exercise the real CppADCodeGen process launcher. Its former basename-only
+  // argv[0] made GCC discover cc1 through a different compiler on PATH.
+  CppAD::cg::system::callExecutable(absolute, {"--print-executable-identity"}, &observed, nullptr);
+  require(observed == absolute, "CppADCodeGen lost the absolute executable identity");
+}
+
 PrimalSolution solveLqr(bool feedback, size_t threads) {
   // x_dot = u, Q = R = Qf = 1: continuous optimal x(t)=exp(-t), u(t)=-exp(-t).
   OptimalControlProblem problem;
@@ -170,8 +179,13 @@ void testCppAdCodeGeneration() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--print-executable-identity") {
+    std::cout << argv[0];
+    return 0;
+  }
   try {
+    testExecutableIdentity(argv[0]);
     const auto serial = solveLqr(true, 1);
     const auto parallel = solveLqr(true, 2);
     const auto feedforward = solveLqr(false, 1);
@@ -191,7 +205,7 @@ int main() {
       require(projected.stateTrajectory_[i].isApprox(explicitEquality.stateTrajectory_[i], 1e-8), "Projected/explicit equality solutions disagree");
     }
     testCppAdCodeGeneration();
-    std::cout << "PASS: analytic SQP, warm start, parallel determinism, policy equivalence, switched equalities, CppAD derivatives/Gauss-Newton\n";
+    std::cout << "PASS: analytic SQP, warm start, parallel determinism, policy equivalence, switched equalities, CppAD executable identity and cold-generated derivatives/Gauss-Newton\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';

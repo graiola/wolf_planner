@@ -1,18 +1,19 @@
-# Perceptive planner migration audit
+# Historical perceptive planner audit and future requirements
 
 ## Status and scope
 
-As of 2026-11-24, `wolf_planner_perceptive` remains excluded by its tracked
-[COLCON_IGNORE](../wolf_planner_perceptive/COLCON_IGNORE). This audit records the
-remaining work; it does not enable the plugin, port dependencies, or change
-solver code. The reviewed implementation is the one published with planner
-revision `fb9ab75922720641e4b5c011dd65a82aa8e31a4a`.
+The ROS 1 `wolf_planner_perceptive` experiment was removed from the supported
+source tree on 2026-12-02. It was never part of the native ROS 2 build. The
+remaining five planner packages have no external OCS2, ANYbotics, grid-map,
+elevation-mapping or convex-plane dependency. This removal does not change the
+default or adaptive planner algorithms.
 
-Finish integration and controller validation of the five active ROS 2 packages
-before treating perceptive planning as available. This plugin needs terrain
-dependency integration and corrections to its existing reference/constraint
-logic, in addition to ROS API replacement. The current exclusion is a build and
-validation boundary, not a claim that ROS 2 terrain libraries do not exist.
+This document preserves the 2026-11-24 audit as design input for a future
+perception implementation. Historical source links point to the exact archived
+revision `fb9ab75922720641e4b5c011dd65a82aa8e31a4a`; they are not current build
+instructions. Any new perception support must consume a documented ROS 2
+terrain contract through the shared planner interface, with independent model,
+geometry and failure tests. Restoring the old dependency graph is not supported.
 
 ## Verified terrain sources
 
@@ -58,8 +59,8 @@ graph. Select and pin compatible ROS 2 terrain sources before enabling it.
 | Diagnostics | ROS 2 visualization messages for foot regions and references, published from a coherent solver snapshot. Reuse the shared planner visualization for robot/policy output. |
 | External terrain producer | A node publishing the validated planar-terrain contract. Deterministic fixtures can supply it during testing; a production mapper/segmenter must be selected separately. GPU elevation mapping is not a required planner dependency merely because the geometry sources share its repository. |
 
-The existing [package manifest](../wolf_planner_perceptive/package.xml) and
-[CMake build](../wolf_planner_perceptive/CMakeLists.txt) instead depend on catkin,
+The existing [package manifest](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/package.xml) and
+[CMake build](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/CMakeLists.txt) instead depend on catkin,
 `roscpp`, separate OCS2 packages, and ROS1 terrain conversion. Replace those
 wrappers with the boundaries above. Do not restore OCS2 ROS messages, gait
 receivers, or ROS reference managers: the common planner already owns those
@@ -69,7 +70,7 @@ launchable stack.
 
 ### Body sphere dependency can be omitted initially
 
-[PerceptivePlannerRobotInterface.cpp](../wolf_planner_perceptive/src/PerceptivePlannerRobotInterface.cpp)
+[PerceptivePlannerRobotInterface.cpp](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/PerceptivePlannerRobotInterface.cpp)
 constructs lower-leg sphere kinematics and `SphereSdfConstraint`, but the call
 adding that constraint to the optimal control problem is commented out. Its
 visualizer is constructed separately. Omitting this inactive construction and
@@ -82,22 +83,22 @@ geometry configuration and validation.
 
 | Finding | Evidence and required correction |
 | --- | --- |
-| Reference input overwritten with state | [PerceptivePlannerReferenceManager.cpp](../wolf_planner_perceptive/src/PerceptivePlannerReferenceManager.cpp) calls `getDesiredState(time)` for both `state` and `input`. Use `getDesiredInput(time)` and verify values, because equal state/input dimensions can hide the error. |
+| Reference input overwritten with state | [PerceptivePlannerReferenceManager.cpp](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/PerceptivePlannerReferenceManager.cpp) calls `getDesiredState(time)` for both `state` and `input`. Use `getDesiredInput(time)` and verify values, because equal state/input dimensions can hide the error. |
 | Wrong map-position dimension | The same function takes a three-element base position, adds two-element `grid_map::Position` offsets, and supplies the result to XY map lookup. Extract XY explicitly and validate lookup coverage. No perceptive compilation was performed in this audit. |
-| Inconsistent leg ordering | [ConvexRegionSelector.cpp](../wolf_planner_perceptive/src/ConvexRegionSelector.cpp) uses upstream `modeNumber2StanceLeg`. Use the shared [ContactMode.h](../wolf_planner_interface/include/wolf_planner_interface/ContactMode.h) mapping for Wolf's LF, LH, RF, RH vector order. |
+| Inconsistent leg ordering | [ConvexRegionSelector.cpp](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/ConvexRegionSelector.cpp) uses upstream `modeNumber2StanceLeg`. Use the shared [ContactMode.h](../wolf_planner_interface/include/wolf_planner_interface/ContactMode.h) mapping for Wolf's LF, LH, RF, RH vector order. |
 | Missing event-boundary handling | The selector indexes `eventTimes` unconditionally for stance start/end. A valid constant-mode schedule with no events cannot satisfy these accesses. Represent initial/final interval boundaries explicitly. |
 | Missing projection guards and ineffective reuse | The selector dereferences `projection.regionPtr` without a success check. `lastStandMiddleTime` is never updated, so its reuse branch is ineffective. Reject missing regions and retain one projection per stance interval. |
 | Inset margin lost during region growth | The selector projects into an inset, then grows the feasible polygon inside `boundaryWithInset.boundary`. Preserve the configured inset/foot margin in the feasible region. |
 | Swing initialization/boundary errors | The reference manager can use `lastLiftoffPos_` before a stance sample initializes it; a backward loop accesses `contactFlagStocks[i + 1]` without an upper-bound guard. Initial/final swing height propagation can retain zero defaults. Define these boundary cases explicitly. |
-| Soft-constraint cache not updated for soft-only requests | [PerceptivePlannerPreComputation.cpp](../wolf_planner_perceptive/src/PerceptivePlannerPreComputation.cpp) updates placement parameters only for `Request::Constraint`, although placement is registered as `StateSoftConstraint`. Include the corresponding soft-constraint request and avoid stale parameters on failed projection. |
-| Verbosity selects friction behavior | [PerceptivePlanner.cpp](../wolf_planner_perceptive/src/PerceptivePlanner.cpp) passes `verbose` into the robot-interface constructor's `useHardFrictionConeConstraint` argument. Use the explicit ROS 2 hard-friction parameter as the active plugins do. |
+| Soft-constraint cache not updated for soft-only requests | [PerceptivePlannerPreComputation.cpp](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/PerceptivePlannerPreComputation.cpp) updates placement parameters only for `Request::Constraint`, although placement is registered as `StateSoftConstraint`. Include the corresponding soft-constraint request and avoid stale parameters on failed projection. |
+| Verbosity selects friction behavior | [PerceptivePlanner.cpp](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/PerceptivePlanner.cpp) passes `verbose` into the robot-interface constructor's `useHardFrictionConeConstraint` argument. Use the explicit ROS 2 hard-friction parameter as the active plugins do. |
 | Obsolete runtime integration | The plugin still installs ROS1 gait/reference adapters, uses old visualization overrides and private members removed from the common interface, and hardcodes an absolute terrain topic. Reuse current command/runtime ownership, configured topics, and the actual planning frame. |
 
 ### Apply terrain before reference generation
 
 [SolverBase::preRun](../wolf_planner_mpc/third_party/ocs2/ocs2_oc/src/oc_solver/SolverBase.cpp)
 calls the reference manager before ordinary synchronized modules. The old
-[PlanarTerrainReceiver](../wolf_planner_perceptive/src/synchronized_module/PlanarTerrainReceiver.cpp)
+[PlanarTerrainReceiver](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/src/synchronized_module/PlanarTerrainReceiver.cpp)
 is an ordinary module, so it can install new regions/SDF after references were
 computed from the previous map. Adopt one complete snapshot before reference
 generation, following the ordering already used by
@@ -133,7 +134,7 @@ contract.
 
 - **No flag-read data race was established.** The receiver's `updated_` member
   is `std::atomic_bool`, as shown in its
-  [header](../wolf_planner_perceptive/include/wolf_planner_perceptive/synchronized_module/PlanarTerrainReceiver.h).
+  [header](https://github.com/graiola/wolf_planner/blob/fb9ab75922720641e4b5c011dd65a82aa8e31a4a/wolf_planner_perceptive/include/wolf_planner_perceptive/synchronized_module/PlanarTerrainReceiver.h).
   The confirmed problems concern update transactionality, lock duration, and
   application order.
 - **Fixed constraint cardinality is consistent with the checked dependency.**
@@ -151,7 +152,7 @@ contract.
   reads selector state directly. The new integration should publish a copied or
   immutable diagnostic snapshot; this audit did not execute a race detector.
 
-## Acceptance gates before removing COLCON_IGNORE
+## Acceptance gates for a future ROS 2 perception implementation
 
 1. **Dependency/build gate:** pin a compatible ROS 2 terrain graph; build the
    plugin using ament and existing embedded MPC targets, without separate OCS2
@@ -176,6 +177,6 @@ contract.
    networking and physics stack.
 
 All perceptive gates remain open. Current default/adaptive validation results
-do not establish perceptive correctness. Keep the plugin excluded and its launch
+do not establish perceptive correctness. Keep the historical plugin removed and its launch
 selection unavailable until the relevant gates are met; the main
 [migration plan](ROS2_MPC_MIGRATION.md) owns overall sequencing.

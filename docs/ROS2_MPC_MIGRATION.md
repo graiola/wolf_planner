@@ -20,20 +20,27 @@ under `src/planner/`:
 | `wolf_controller_utils` | Existing controller support dependency |
 | `wolf_msgs` | Existing ROS 2 message/service definitions; no separate OCS2 messages |
 | `wolf_estimation` | Existing controller estimation dependency |
-| `wolf-setup` | Optional Humble/Jazzy planner build lists and helper |
+| `wolf-setup` | ROS 2 Jazzy workspace provisioning and optional planner build |
 
-For an existing workspace, move or reuse its current checkouts and select the
-coordinated revisions. Do not import a second copy beside Wolf packages already
-managed under Tactix's `source/nav2`. No change to that external managed layout
-is assumed by this manifest. Other normal Wolf model, estimation, solver and
-hardware dependencies still need to be available in the workspace or underlay.
+This manifest owns a standalone workspace. Tactix C2's `nav2:ugv_ros2` provider
+manifest owns its managed layout: the seven WoLF runtime repositories live below
+`source/planner/`, while Vision60, Themis and Humvee descriptions remain below
+`source/nav2/`. C2 source sync assembles both roots into the single
+`workspaces/providers/nav2/ugv_ros2/src` workspace. Its image build accepts the
+two roots independently and rejects duplicate eligible packages.
+
+Use the C2 manifest for that managed integration. For an existing standalone
+workspace, move or reuse its current checkouts and select the coordinated
+revisions before importing another copy. Normal robot model, numerical and
+hardware dependencies must be available in the workspace or underlay.
 
 ## Build and dependency policy
 
 The active packages use ament, C++17, imported CMake targets, ROS 2 pluginlib and
 Python launch files. OCS2's catkin wrappers and ROS 1 transport are not built.
-`wolf_planner_perceptive/COLCON_IGNORE` keeps the unported experiment out of
-colcon discovery.
+The inactive ROS 1 perceptive source was removed on 2026-12-02. Its historical
+audit is retained as future requirements; no ROS 1/ANYbotics terrain package is
+installed or discovered.
 
 For a clean ROS 2 workspace, follow the root README's import/build commands.
 Use `-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the pinned HPIPM/BLASFEO pair,
@@ -43,13 +50,23 @@ existing optimization backend.
 
 The tested numerical dependency generation is Pinocchio 2.7.0/HPP-FCL 2.4.4.
 ROS distribution selection alone does not select a proven numerical dependency
-set. The setup lists support Humble and Jazzy as workspace selections; consult
-[VALIDATION.md](VALIDATION.md) for which combinations were actually built.
+set. Jazzy is the supported workspace target. Consult [ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md)
+for current numerical and native ROS results; historical Humble validation is
+not a Jazzy deployment qualification.
 
 The first use of a robot model may compile generated derivative libraries.
-`model_settings.modelFolderCppAd` in `task.info` selects the cache. Separate
-caches by robot, model/configuration revision, compiler and machine architecture.
-Regenerate after changing the model or relevant derivative terms. The retained
+For standalone model use, `model_settings.modelFolderCppAd` in `task.info`
+selects a writable cache root. ROS nodes use a per-user cache beneath
+`XDG_CACHE_HOME` or `HOME/.cache`, with a per-user temporary-directory fallback;
+the absolute `codegen_cache_directory` launch/ROS parameter overrides it.
+The model layer derives a content key from the complete task, URDF and reference
+files and the exported numerical/compiler ABI. ROS plugins also isolate each
+DDS domain and fully qualified node name to prevent concurrent robots writing
+the same generation directory. Give concurrently running planners distinct
+fully qualified node names within each DDS domain; duplicate node identities
+in one domain are not a supported launch.
+Model or configuration changes therefore invalidate
+previous generated models automatically. The retained
 generator uses its upstream native-CPU/fast-math compiler defaults; copying a
 cache between unlike machines is not a validated deployment procedure.
 
@@ -67,8 +84,10 @@ ros2 launch wolf_planner launch_planner.launch.py \
 Use `planner_type:=adaptive` for plane/reflex adaptation. Per-plugin wrapper
 launch files are also provided. The main launch accepts `urdf_file`,
 `task_file`, `reference_file`, `gait_file`, `params_file`, `planning_frame`,
-`controller_prefix`, `controller_node`, `hard_friction_constraint`, `visualize`
-and `rviz`. An additional parameter file is applied last, allowing deployment
+`controller_prefix`, `controller_node`, `hard_friction_constraint`, `visualize`,
+`config_package`, `config_directory`, `allow_goal_commands`,
+`codegen_cache_directory`, the managed velocity-gait parameters below and `rviz`.
+An additional parameter file is applied last, allowing deployment
 configuration to override defaults deliberately.
 
 For combined bringup, the coordinated controller's existing entry point accepts
@@ -125,6 +144,10 @@ to the SQP problem or replace deployment-specific controller limits.
 | `observation_timeout` | `0.25 s` | Maximum steady receipt age of controller observations |
 | `controller_state_timeout` | `1.0 s` | Maximum steady receipt age of controller-state messages |
 | `command_timeout` | `0.5 s` | Converts an expired nonzero twist command to a zero-velocity target |
+| `velocity_gait` | empty | Opt-in gait for controller-selected motion; managed Vision60 selects `trot` |
+| `idle_gait` | `stance` | Managed zero/timeout gait; must use all four contacts |
+| `gait_linear_start` / `gait_linear_stop` | `0.03` / `0.01 m/s` | Planar velocity hysteresis; start must exceed stop |
+| `gait_angular_start` / `gait_angular_stop` | `0.04` / `0.02 rad/s` | Yaw-rate hysteresis; start must exceed stop |
 | `sensor_timeout` | `0.5 s` | Adaptive contact/odometry freshness interval |
 | `visualize` / `visualization_frequency` | `true` / `10 Hz` | Predicted path and contact/force markers |
 | `visualize_collisions` | `false` | Optional self-collision markers |
@@ -142,9 +165,9 @@ prepend `/spot/`. Prefix/task parameters can change the corresponding names.
 | --- | --- | --- |
 | Controller → planner | `wolf_controller/mpc_observation` | `wolf_msgs/msg/MpcObservation`, 24-state/24-input observation |
 | Controller → planner | `wolf_controller/controller_state` | `wolf_msgs/msg/ControllerState`, ACTIVE state and mode telemetry |
-| User/navigation → planner | `wolf_planner/twist` | `geometry_msgs/msg/Twist`, body-axis linear velocity in m/s and yaw rate in rad/s |
-| User/navigation → planner | `wolf_planner/goal` | `geometry_msgs/msg/PoseStamped`, planar position/yaw goal with a valid frame |
-| User/navigation → planner | `wolf_planner/gait` | `std_msgs/msg/String`, validated preset name |
+| Controller command selection → planner | `wolf_planner/twist` | `geometry_msgs/msg/Twist`, body-axis linear velocity in m/s and yaw rate in rad/s |
+| Standalone user → planner | `wolf_planner/goal` | Optional `geometry_msgs/msg/PoseStamped` planar position/yaw goal; disabled in managed navigation |
+| Standalone user → planner | `wolf_planner/gait` | `std_msgs/msg/String` preset name; disabled with automatic velocity-gait selection |
 | Planner → user | `wolf_planner/available_gaits` | Transient-local `std_msgs/msg/String`, accepted gait list |
 | Planner → controller | `wolf_controller/reference/<foot>` | Four `wolf_msgs/msg/Cartesian` foot position/velocity references |
 | Planner → controller | `wolf_controller/reference/<foot>_wrench` | Four `wolf_msgs/msg/Wrench` world-force references |
@@ -163,7 +186,20 @@ into the planning frame, then interpreted as XY/yaw targets at nominal height.
 The adaptive planner aligns those targets to its current plane. Malformed gait
 presets are excluded with a diagnostic instead of reaching upstream assertions.
 The ROS 1 virtual-keyboard/RTGUI and twist-mux launch wiring were removed; clients
-can publish these explicit ROS 2 command topics.
+can publish these explicit ROS 2 command topics in standalone mode.
+
+Managed navigation configures `allow_goal_commands=false` and
+`velocity_gait=trot`. The controller owns velocity arbitration; the planner
+creates neither a competing pose-goal input nor a manual gait input in this
+mode. Motion exceeding either start threshold selects trot. Once moving, the
+planner retains that gait through the intermediate hysteresis band, returning
+to stance when both speeds reach their stop bands. Values in the stationary
+deadband produce a zero target. A zero command or expired command also resets
+the policy to stance. Target velocity changes on command receipt; gait changes
+are buffered and applied at the existing solver horizon boundary, with the
+gait scheduler's stance transition. This is not an instantaneous physical stop.
+Activation and reactivation always begin in stance and require a fresh command.
+No gait setting stands up the robot or bypasses the controller MPC guard.
 
 ### Frames and identity
 
@@ -252,9 +288,10 @@ both planned contacts and the adopted WBID channels. Receipt age uses a steady
 clock. Invalid messages cannot renew freshness, and reset generations prevent
 an old in-flight callback from restoring readiness. Fresh messages alone do not
 restart a faulted planner; the controller must leave ACTIVE before a new session.
-Legacy EXT clients that never adopt the new contact stream preserve their prior
-behavior. Once MPC contacts are adopted, ordinary EXT and mode-toggle entry use
-the same freshness checks.
+Both `MPC` and direct `EXT` mode requests, including mode-toggle entry, require
+the same ACTIVE posture, complete fresh reference set and controller-thread
+readiness checks. The unguarded legacy EXT entry is removed. Every external
+client must provide the named planned-contact stream and all ten WBID channels.
 
 `use_sim_time` affects ROS timestamps. The receipt watchdogs intentionally use
 wall/steady time, so pausing a simulation long enough expires the stream. The
@@ -266,7 +303,9 @@ pause, clock reset and restart behavior explicitly in the simulator.
 The source migration includes the embedded backend, five active ament packages,
 default/adaptive plugins, launch/configuration/visualization, named controller
 contract, postural/support integration, coordinated manifest and regression
-tests. See [VALIDATION.md](VALIDATION.md) for the completed build/runtime checks.
+tests. See [ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md) for the current
+build/runtime checks and [VALIDATION.md](VALIDATION.md) for the historical
+2026-11-24 embedded-SQP receipt.
 
 The native integration gate in
 [tests/ros2_controller](../tests/ros2_controller/README.md) uses the actual
@@ -275,7 +314,7 @@ measured inputs. It exercises the normal stand-up path and planned contact
 transitions without a physics plant or hardware interfaces. This is the software
 integration gate; simulated robot behavior and target-machine timing remain the
 deployment gates below. Rebuild the complete coordinated controller chain after
-the trajectory-interface destructor change, which changes its C++ virtual ABI.
+the lifecycle and process-isolation changes, which change C++ class layouts.
 
 Before merging into a robot deployment branch, run these checks on the intended
 ROS distribution, dependency versions and robot configuration:
@@ -296,8 +335,8 @@ ROS distribution, dependency versions and robot configuration:
   Portable BLASFEO is the default; architecture-specific tuning requires new
   numerical and timing checks.
 
-The follow-up integration work and evidence are recorded in
-[VALIDATION.md](VALIDATION.md). Native tests include actual deferred launch
+The current integration work and evidence are recorded in
+[ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md). Native tests include actual deferred launch
 events, all four retained configuration branches, and an optional real
 controller/WBID test in `tests/ros2_controller`.
 
@@ -305,4 +344,5 @@ Perceptive terrain planning, arbitrary contact topology, a newer Pinocchio/Coal
 generation and atomic cross-topic policy transport remain separate changes.
 [PERCEPTIVE_MIGRATION.md](PERCEPTIVE_MIGRATION.md) identifies the exact ROS 1
 terrain dependencies, existing planning defects, minimal ROS 2 boundary and
-acceptance gates. Its exclusion is deliberate until that graph is ported.
+acceptance gates. The inactive source has been removed; a future perceptive
+planner needs a separate ROS 2 design and acceptance effort.

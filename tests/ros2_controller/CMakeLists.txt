@@ -45,7 +45,9 @@ ament_target_dependencies(wolf_controller_bootstrap PUBLIC
 enable_testing()
 if(WOLF_GATE_CONTROLLER_ONLY)
   add_test(NAME wolf_controller_receiver COMMAND wolf_controller_bootstrap)
-  set_tests_properties(wolf_controller_receiver PROPERTIES TIMEOUT 50)
+  # Eleven fresh controller instances each exercise stand-up, isolated loss and
+  # a second stand-up/rearm. Keep the per-phase bounds inside the executable.
+  set_tests_properties(wolf_controller_receiver PROPERTIES TIMEOUT 180)
 else()
   add_test(NAME wolf_planner_controller_default COMMAND wolf_planner_controller_smoke default)
   add_test(NAME wolf_planner_controller_adaptive COMMAND wolf_planner_controller_smoke adaptive)

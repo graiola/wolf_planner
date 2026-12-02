@@ -57,8 +57,6 @@ class PlannerInterface {
   const std::string& getWorldFrame() const { return worldFrame_; }
   std::size_t getPlannedMode() const { return plannedMode_; }
   void setTopicPrefix(const std::string& value) { topicPrefix_ = value; }
-  void setRobotName(const std::string& value) { robotName_ = value; }
-  void setRobotBaseName(const std::string& value) { robotBaseName_ = value; }
 
  protected:
   virtual void setupLeggedInterface(const std::string& taskFile, const std::string& urdfFile,
@@ -66,8 +64,6 @@ class PlannerInterface {
   virtual void setupSynchronizedModules() {}
   rclcpp::Node::SharedPtr nodeHandle_;
   std::string topicPrefix_ = "wolf_planner";
-  std::string robotName_;
-  std::string robotBaseName_;
   std::shared_ptr<MPC_BASE> mpc_;
   std::shared_ptr<LeggedInterface> leggedInterface_;
 

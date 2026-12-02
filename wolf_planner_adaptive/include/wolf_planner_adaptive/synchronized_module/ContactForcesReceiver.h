@@ -18,7 +18,7 @@ using namespace legged_robot;
 class ContactForcesReceiver final : public SolverSynchronizedModule {
  public:
   ContactForcesReceiver(const rclcpp::Node::SharedPtr& node,
-      std::shared_ptr<ContactForcesEstimator> estimator, const std::string& robotName,
+      std::shared_ptr<ContactForcesEstimator> estimator,
       const std::vector<std::string>& contactNames,
       const std::string& worldFrame = "world");
 

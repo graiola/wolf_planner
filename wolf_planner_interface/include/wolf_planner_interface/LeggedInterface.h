@@ -37,6 +37,8 @@ class LeggedInterface : public RobotInterface {
   const OptimalControlProblem& getOptimalControlProblem() const override { return *problemPtr_; }
 
   const ModelSettings& modelSettings() const { return modelSettings_; }
+  /** Isolate concurrent ROS instances before constructing generated models. */
+  void setModelCacheNamespace(const std::string& instance, const std::string& cacheRoot = "");
   const mpc::Settings& mpcSettings() const { return mpcSettings_; }
   const rollout::Settings& rolloutSettings() const { return rolloutSettings_; }
   const sqp::Settings& sqpSettings() const { return sqpSettings_; }
@@ -92,6 +94,7 @@ class LeggedInterface : public RobotInterface {
   std::unique_ptr<Initializer> initializerPtr_;
 
   vector_t initialState_;
+  bool cacheNamespaceConfigured_ = false;
 };
 
 }  // namespace wolf_planner

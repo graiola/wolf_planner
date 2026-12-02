@@ -9,6 +9,7 @@
 #include <pinocchio/algorithm/jacobian.hpp>
 
 #include "wolf_planner_interface/LeggedInterface.h"
+#include "wolf_planner_interface/ModelCache.h"
 #include "wolf_planner_interface/LeggedRobotPreComputation.h"
 #include "wolf_planner_interface/constraint/FrictionConeConstraint.h"
 #include "wolf_planner_interface/constraint/LeggedSelfCollisionConstraint.h"
@@ -36,6 +37,7 @@
 #include <boost/filesystem/path.hpp>
 
 #include <cmath>
+#include <set>
 #include <sstream>
 
 namespace wolf_planner {
@@ -100,10 +102,23 @@ LeggedInterface::LeggedInterface(const std::string& taskFile, const std::string&
   loadData::loadCppDataType(taskFile, "model_settings.modelFolderCppAd", modelSettings_.modelFolderCppAd);
   loadData::loadStdVector(taskFile, "model_settings.jointNames", modelSettings_.jointNames);
   loadData::loadStdVector(taskFile, "model_settings.contactNames3DoF", modelSettings_.contactNames3DoF);
+  modelSettings_.modelFolderCppAd = modelCacheDirectory(
+      modelSettings_.modelFolderCppAd, {taskFile, urdfFile, referenceFile}).string();
 
   mpcSettings_ = mpc::loadSettings(taskFile, "mpc", verbose);
   sqpSettings_ = sqp::loadSettings(taskFile, "sqp", verbose);
   rolloutSettings_ = rollout::loadSettings(taskFile, "rollout", verbose);
+}
+
+void LeggedInterface::setModelCacheNamespace(const std::string& instance, const std::string& cacheRoot) {
+  if (problemPtr_ || cacheNamespaceConfigured_) {
+    throw std::logic_error("Model cache namespace must be selected once before model construction");
+  }
+  const auto root = cacheRoot.empty() ? defaultModelCacheRoot() : std::filesystem::path(cacheRoot);
+  if (!root.is_absolute()) throw std::invalid_argument("codegen_cache_directory must be an absolute path");
+  const auto contentKey = std::filesystem::path(modelSettings_.modelFolderCppAd).filename();
+  modelSettings_.modelFolderCppAd = (root / contentKey / modelCacheInstance(instance)).string();
+  cacheNamespaceConfigured_ = true;
 }
 
 /******************************************************************************************************/
@@ -120,9 +135,8 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
   problemPtr_ = std::make_unique<OptimalControlProblem>();
 
   // Dynamics
-  std::unique_ptr<SystemDynamicsBase> dynamicsPtr;
-  dynamicsPtr = std::make_unique<LeggedRobotDynamicsAD>(*pinocchioInterfacePtr_, centroidalModelInfo_, "dynamics", modelSettings_);
-  problemPtr_->dynamicsPtr = std::move(dynamicsPtr);
+  problemPtr_->dynamicsPtr = std::make_unique<LeggedRobotDynamicsAD>(
+      *pinocchioInterfacePtr_, centroidalModelInfo_, "dynamics", modelSettings_);
 
   // Cost terms
   problemPtr_->costPtr->add("baseTrackingCost", getBaseTrackingCost(taskFile, centroidalModelInfo_, verbose));
@@ -166,6 +180,16 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
 /******************************************************************************************************/
 void LeggedInterface::setupModel(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
                                  bool /*verbose*/) {
+  // Validate names before the model factory resolves frames. Unknown or repeated
+  // contacts would otherwise become ambiguous geometry indices downstream.
+  const auto& joints = modelSettings_.jointNames;
+  const auto& contacts = modelSettings_.contactNames3DoF;
+  if (joints.size() != 12 || std::set<std::string>(joints.begin(), joints.end()).size() != 12) {
+    throw std::invalid_argument("model_settings.jointNames must contain twelve unique scalar leg joints");
+  }
+  if (contacts.size() != 4 || std::set<std::string>(contacts.begin(), contacts.end()).size() != 4) {
+    throw std::invalid_argument("model_settings.contactNames3DoF must contain four unique contact frames");
+  }
   // PinocchioInterface
   pinocchioInterfacePtr_ =
       std::make_unique<PinocchioInterface>(centroidal_model::createPinocchioInterface(urdfFile, modelSettings_.jointNames));
@@ -185,6 +209,11 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
   }
   if (coordinates != modelSettings_.jointNames) {
     throw std::invalid_argument("task.info model_settings.jointNames must follow the reduced Pinocchio coordinate order");
+  }
+  for (const auto& contact : contacts) {
+    if (!model.existBodyName(contact)) {
+      throw std::invalid_argument("Unknown contact body in model_settings.contactNames3DoF: " + contact);
+    }
   }
 
   // Keep the configured posture on the same bounded coordinate branch as the
@@ -240,17 +269,6 @@ void LeggedInterface::setupPreComputation(const std::string& taskFile, const std
 std::shared_ptr<GaitSchedule> LeggedInterface::loadGaitSchedule(const std::string& file, bool verbose) const {
   const auto initModeSchedule = loadModeSchedule(file, "initialModeSchedule", false);
   const auto defaultModeSequenceTemplate = loadModeSequenceTemplate(file, "defaultModeSequenceTemplate", false);
-
-  const auto defaultGait = [defaultModeSequenceTemplate] {
-    Gait gait{};
-    gait.duration = defaultModeSequenceTemplate.switchingTimes.back();
-    // Events: from time -> phase
-    std::for_each(defaultModeSequenceTemplate.switchingTimes.begin() + 1, defaultModeSequenceTemplate.switchingTimes.end() - 1,
-                  [&](double eventTime) { gait.eventPhases.push_back(eventTime / gait.duration); });
-    // Modes:
-    gait.modeSequence = defaultModeSequenceTemplate.modeSequence;
-    return gait;
-  }();
 
   // display
   if (verbose) {
@@ -363,7 +381,7 @@ std::unique_ptr<EndEffectorKinematics<scalar_t>> LeggedInterface::getEeKinematic
 
   const auto infoCppAd = centroidalModelInfo_.toCppAd();
   const CentroidalModelPinocchioMappingCppAd pinocchioMappingCppAd(infoCppAd);
-  auto velocityUpdateCallback = [&infoCppAd](const ad_vector_t& state, PinocchioInterfaceCppAd& pinocchioInterfaceAd) {
+  auto velocityUpdateCallback = [infoCppAd](const ad_vector_t& state, PinocchioInterfaceCppAd& pinocchioInterfaceAd) {
     const ad_vector_t q = centroidal_model::getGeneralizedCoordinates(state, infoCppAd);
     updateCentroidalDynamics(pinocchioInterfaceAd, infoCppAd, q);
   };

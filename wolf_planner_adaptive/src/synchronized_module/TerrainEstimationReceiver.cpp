@@ -7,7 +7,7 @@
 
 namespace wolf_planner {
 TerrainEstimationReceiver::TerrainEstimationReceiver(const rclcpp::Node::SharedPtr& node,
-    std::shared_ptr<TerrainEstimator> estimator, const std::string& /*robotName*/, const std::string& worldFrame)
+    std::shared_ptr<TerrainEstimator> estimator, const std::string& worldFrame)
     : node_(node), ptr_(std::move(estimator)), worldFrame_(worldFrame) {
   const auto topic = parameter<std::string>(node, "terrain_topic", parameter<std::string>(node, "controller_prefix", "wolf_controller") + "/terrain_estimation");
   subscriber_ = node->create_subscription<wolf_msgs::msg::TerrainEstimation>(topic, rclcpp::SensorDataQoS(),

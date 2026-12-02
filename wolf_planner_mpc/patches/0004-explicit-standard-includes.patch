@@ -1,0 +1,329 @@
+--- a/ocs2_centroidal_model/include/ocs2_centroidal_model/implementation/AccessHelperFunctionsImpl.h
++++ b/ocs2_centroidal_model/include/ocs2_centroidal_model/implementation/AccessHelperFunctionsImpl.h
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ namespace ocs2 {
+ namespace centroidal_model {
+--- a/ocs2_centroidal_model/src/CentroidalModelPinocchioMapping.cpp
++++ b/ocs2_centroidal_model/src/CentroidalModelPinocchioMapping.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <pinocchio/fwd.hpp>  // forward declarations must be included first.
+ 
+--- a/ocs2_centroidal_model/src/PinocchioCentroidalDynamics.cpp
++++ b/ocs2_centroidal_model/src/PinocchioCentroidalDynamics.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_centroidal_model/PinocchioCentroidalDynamics.h"
+ 
+--- a/ocs2_centroidal_model/src/PinocchioCentroidalDynamicsAD.cpp
++++ b/ocs2_centroidal_model/src/PinocchioCentroidalDynamicsAD.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_centroidal_model/PinocchioCentroidalDynamicsAD.h"
+ 
+--- a/ocs2_core/include/ocs2_core/PreComputation.h
++++ b/ocs2_core/include/ocs2_core/PreComputation.h
+@@ -28,6 +28,8 @@
+ ******************************************************************************/
+ 
+ #pragma once
++
++#include <cassert>
+ 
+ #include <ocs2_core/ComputationRequest.h>
+ #include <ocs2_core/Types.h>
+--- a/ocs2_core/include/ocs2_core/misc/implementation/LinearInterpolation.h
++++ b/ocs2_core/include/ocs2_core/misc/implementation/LinearInterpolation.h
+@@ -28,6 +28,7 @@
+ ******************************************************************************/
+ 
+ #include <algorithm>
++#include <cassert>
+ #include <functional>
+ 
+ #include "ocs2_core/NumericTraits.h"
+--- a/ocs2_core/src/augmented_lagrangian/StateAugmentedLagrangianCollection.cpp
++++ b/ocs2_core/src/augmented_lagrangian/StateAugmentedLagrangianCollection.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_core/augmented_lagrangian/StateAugmentedLagrangianCollection.h"
+ 
+--- a/ocs2_core/src/augmented_lagrangian/StateInputAugmentedLagrangianCollection.cpp
++++ b/ocs2_core/src/augmented_lagrangian/StateInputAugmentedLagrangianCollection.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_core/augmented_lagrangian/StateInputAugmentedLagrangianCollection.h"
+ 
+--- a/ocs2_core/src/automatic_differentation/CppAdInterface.cpp
++++ b/ocs2_core/src/automatic_differentation/CppAdInterface.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/automatic_differentiation/CppAdInterface.h>
+ 
+--- a/ocs2_core/src/automatic_differentation/CppAdSparsity.cpp
++++ b/ocs2_core/src/automatic_differentation/CppAdSparsity.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/automatic_differentiation/CppAdSparsity.h>
+ 
+--- a/ocs2_core/src/constraint/StateConstraintCppAd.cpp
++++ b/ocs2_core/src/constraint/StateConstraintCppAd.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/constraint/StateConstraintCppAd.h>
+ 
+--- a/ocs2_core/src/constraint/StateInputConstraintCppAd.cpp
++++ b/ocs2_core/src/constraint/StateInputConstraintCppAd.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/constraint/StateInputConstraintCppAd.h>
+ 
+--- a/ocs2_core/src/cost/QuadraticStateInputCost.cpp
++++ b/ocs2_core/src/cost/QuadraticStateInputCost.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/cost/QuadraticStateInputCost.h>
+ 
+--- a/ocs2_core/src/cost/StateCostCppAd.cpp
++++ b/ocs2_core/src/cost/StateCostCppAd.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/cost/StateCostCppAd.h>
+ 
+--- a/ocs2_core/src/cost/StateInputCostCppAd.cpp
++++ b/ocs2_core/src/cost/StateInputCostCppAd.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/cost/StateInputCostCppAd.h>
+ 
+--- a/ocs2_core/src/cost/StateInputGaussNewtonCostAd.cpp
++++ b/ocs2_core/src/cost/StateInputGaussNewtonCostAd.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/cost/StateInputGaussNewtonCostAd.h>
+ 
+--- a/ocs2_core/src/dynamics/ControlledSystemBase.cpp
++++ b/ocs2_core/src/dynamics/ControlledSystemBase.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/dynamics/ControlledSystemBase.h>
+ 
+--- a/ocs2_core/src/dynamics/SystemDynamicsBase.cpp
++++ b/ocs2_core/src/dynamics/SystemDynamicsBase.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/dynamics/SystemDynamicsBase.h>
+ 
+--- a/ocs2_core/src/misc/LinearAlgebra.cpp
++++ b/ocs2_core/src/misc/LinearAlgebra.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/misc/LinearAlgebra.h>
+ 
+--- a/ocs2_core/src/reference/ModeSchedule.cpp
++++ b/ocs2_core/src/reference/ModeSchedule.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_core/reference/ModeSchedule.h"
+ 
+--- a/ocs2_core/src/reference/TargetTrajectories.cpp
++++ b/ocs2_core/src/reference/TargetTrajectories.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_core/reference/TargetTrajectories.h"
+ 
+--- a/ocs2_legged_robot/include/ocs2_legged_robot/gait/ModeSequenceTemplate.h
++++ b/ocs2_legged_robot/include/ocs2_legged_robot/gait/ModeSequenceTemplate.h
+@@ -28,6 +28,8 @@
+ ******************************************************************************/
+ 
+ #pragma once
++
++#include <cassert>
+ 
+ #include <iostream>
+ #include <vector>
+--- a/ocs2_legged_robot/src/foot_planner/CubicSpline.cpp
++++ b/ocs2_legged_robot/src/foot_planner/CubicSpline.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_legged_robot/foot_planner/CubicSpline.h"
+ 
+--- a/ocs2_legged_robot/src/gait/LegLogic.cpp
++++ b/ocs2_legged_robot/src/gait/LegLogic.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_legged_robot/gait/LegLogic.h"
+ 
+--- a/ocs2_legged_robot/src/gait/ModeSequenceTemplate.cpp
++++ b/ocs2_legged_robot/src/gait/ModeSequenceTemplate.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_legged_robot/gait/ModeSequenceTemplate.h"
+ 
+--- a/ocs2_oc/include/ocs2_oc/multiple_shooting/Helpers.h
++++ b/ocs2_oc/include/ocs2_oc/multiple_shooting/Helpers.h
+@@ -28,6 +28,8 @@
+ ******************************************************************************/
+ 
+ #pragma once
++
++#include <cassert>
+ 
+ #include <ocs2_core/Types.h>
+ 
+--- a/ocs2_oc/src/multiple_shooting/Helpers.cpp
++++ b/ocs2_oc/src/multiple_shooting/Helpers.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_oc/multiple_shooting/Helpers.h"
+ 
+--- a/ocs2_oc/src/oc_data/TimeDiscretization.cpp
++++ b/ocs2_oc/src/oc_data/TimeDiscretization.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include "ocs2_oc/oc_data/TimeDiscretization.h"
+ 
+--- a/ocs2_oc/src/oc_problem/OptimalControlProblemHelperFunction.cpp
++++ b/ocs2_oc/src/oc_problem/OptimalControlProblemHelperFunction.cpp
+@@ -27,6 +27,8 @@
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
+ 
++#include <cassert>
++
+ #include "ocs2_oc/oc_problem/OptimalControlProblemHelperFunction.h"
+ 
+ namespace ocs2 {
+--- a/ocs2_oc/src/rollout/PerformanceIndicesRollout.cpp
++++ b/ocs2_oc/src/rollout/PerformanceIndicesRollout.cpp
+@@ -26,6 +26,8 @@
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ ******************************************************************************/
++
++#include <cassert>
+ 
+ #include <ocs2_core/integration/TrapezoidalIntegration.h>
+ 

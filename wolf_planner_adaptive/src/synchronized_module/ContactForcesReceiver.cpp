@@ -7,7 +7,7 @@
 
 namespace wolf_planner {
 ContactForcesReceiver::ContactForcesReceiver(const rclcpp::Node::SharedPtr& node,
-    std::shared_ptr<ContactForcesEstimator> estimator, const std::string& /*robotName*/,
+    std::shared_ptr<ContactForcesEstimator> estimator,
     const std::vector<std::string>& contactNames, const std::string& worldFrame)
     : node_(node), ptr_(std::move(estimator)), worldFrame_(worldFrame), contactNames_(contactNames),
       contactForces_(4, vector3_t::Zero()), contactStates_(4, false),

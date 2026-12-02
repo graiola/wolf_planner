@@ -7,11 +7,22 @@ option(WOLF_PLANNER_MPC_STANDALONE "Build without ament/ROS" OFF)
 option(WOLF_PLANNER_MPC_BUILD_ROBOTICS "Build the centroidal/Pinocchio robot model" ON)
 option(WOLF_PLANNER_MPC_FETCH_QP_DEPS "Download pinned HPIPM and BLASFEO if absent" OFF)
 option(WOLF_PLANNER_MPC_BUILD_TESTS "Build numerical regression tests" ${BUILD_TESTING})
+set(WOLF_PLANNER_MPC_CODEGEN_C_COMPILER "${CMAKE_C_COMPILER}" CACHE FILEPATH
+  "Absolute C compiler path available at runtime for generated model libraries")
+if(NOT IS_ABSOLUTE "${WOLF_PLANNER_MPC_CODEGEN_C_COMPILER}" OR
+   NOT EXISTS "${WOLF_PLANNER_MPC_CODEGEN_C_COMPILER}")
+  message(FATAL_ERROR "WOLF_PLANNER_MPC_CODEGEN_C_COMPILER must name an existing absolute compiler path")
+endif()
 
 if(NOT WOLF_PLANNER_MPC_STANDALONE)
   find_package(ament_cmake REQUIRED)
 endif()
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+# Eigen 5 keeps the Eigen3 CMake package name but its version file rejects a
+# major-3 request. Check the lower bound explicitly, without excluding newer APIs.
+find_package(Eigen3 REQUIRED NO_MODULE)
+if(Eigen3_VERSION VERSION_LESS 3.3)
+  message(FATAL_ERROR "wolf_planner_mpc requires Eigen >= 3.3")
+endif()
 find_package(Boost REQUIRED COMPONENTS filesystem)
 find_package(Threads REQUIRED)
 include(GNUInstallDirs)
@@ -22,6 +33,9 @@ set(OCS2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ocs2")
 include(cmake/sources.cmake)
 
 add_library(wolf_planner_mpc_solver SHARED ${WOLF_PLANNER_MPC_SOLVER_SOURCES})
+set_property(SOURCE "${OCS2_ROOT}/ocs2_core/src/automatic_differentation/CppAdInterface.cpp"
+  APPEND PROPERTY COMPILE_DEFINITIONS
+  WOLF_PLANNER_MPC_CODEGEN_C_COMPILER="${WOLF_PLANNER_MPC_CODEGEN_C_COMPILER}")
 add_library(wolf_planner_mpc::solver ALIAS wolf_planner_mpc_solver)
 set_target_properties(wolf_planner_mpc_solver PROPERTIES EXPORT_NAME solver INSTALL_RPATH "$ORIGIN")
 target_compile_features(wolf_planner_mpc_solver PUBLIC cxx_std_17)
@@ -60,6 +74,15 @@ if(WOLF_PLANNER_MPC_BUILD_ROBOTICS)
   target_include_directories(wolf_planner_mpc_robotics PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
   target_link_libraries(wolf_planner_mpc INTERFACE wolf_planner_mpc_robotics)
+  # Generated model libraries are ABI-sensitive. Export a toolchain identity so
+  # consumers cannot accidentally reuse a cache from another numerical build.
+  file(SHA256 "${OCS2_ROOT}/upstream_manifest.json" vendor_digest)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OCS2_ROOT}/upstream_manifest.json")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" cache_build_type)
+  string(SHA256 model_cache_abi
+    "${vendor_digest};${CMAKE_CXX_COMPILER_ID};${CMAKE_CXX_COMPILER_VERSION};${CMAKE_C_COMPILER_ID};${CMAKE_C_COMPILER_VERSION};${WOLF_PLANNER_MPC_CODEGEN_C_COMPILER};${CMAKE_SYSTEM_PROCESSOR};${CMAKE_CXX_FLAGS};${CMAKE_CXX_FLAGS_${cache_build_type}};${Eigen3_VERSION};${Boost_VERSION};${pinocchio_VERSION};${hpp-fcl_VERSION};${urdfdom_VERSION};${urdfdom_headers_VERSION};${WOLF_PLANNER_MPC_BLASFEO_TARGET}")
+  target_compile_definitions(wolf_planner_mpc INTERFACE
+    WOLF_PLANNER_MPC_CACHE_ABI="${model_cache_abi}")
   list(APPEND export_targets wolf_planner_mpc_robotics)
 endif()
 

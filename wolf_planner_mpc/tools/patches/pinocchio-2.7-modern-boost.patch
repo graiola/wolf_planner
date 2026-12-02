@@ -1,0 +1,52 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -149,11 +149,13 @@
+   FIND_PACKAGE(OpenMP REQUIRED)
+ ENDIF(BUILD_WITH_OPENMP_SUPPORT)
+ 
+-SET(BOOST_REQUIRED_COMPONENTS filesystem serialization system)
++# Boost.System is header-only since 1.69; its stub library was removed in 1.89.
++# Supported ROS 2 Jazzy environments provide Boost >= 1.69.
++SET(BOOST_REQUIRED_COMPONENTS filesystem serialization)
+ 
+ SET_BOOST_DEFAULT_OPTIONS()
+ EXPORT_BOOST_DEFAULT_OPTIONS()
+-ADD_PROJECT_DEPENDENCY(Boost REQUIRED COMPONENTS ${BOOST_REQUIRED_COMPONENTS})
++ADD_PROJECT_DEPENDENCY(Boost 1.69 REQUIRED COMPONENTS ${BOOST_REQUIRED_COMPONENTS})
+ 
+ IF(Boost_VERSION_STRING VERSION_LESS 1.81)
+     IF(BUILD_WITH_URDF_SUPPORT AND ${urdfdom_VERSION} VERSION_GREATER "0.4.2")
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -39,8 +39,8 @@
+   TARGETS Eigen3::Eigen
+   INCLUDE_DIRS ${EIGEN3_INCLUDE_DIR})
+ MODERNIZE_TARGET_LINK_LIBRARIES(${PROJECT_NAME}_headers SCOPE INTERFACE
+-  TARGETS Boost::filesystem Boost::system Boost::serialization
+-  LIBRARIES ${Boost_FILESYSTEM_LIBRARY} ${Boost_SYSTEM_LIBRARY} ${Boost_SERIALIZATION_LIBRARY}
++  TARGETS Boost::filesystem Boost::serialization
++  LIBRARIES ${Boost_FILESYSTEM_LIBRARY} ${Boost_SERIALIZATION_LIBRARY}
+   INCLUDE_DIRS ${Boost_INCLUDE_DIRS})
+ TARGET_INCLUDE_DIRECTORIES(${PROJECT_NAME}_headers INTERFACE $<INSTALL_INTERFACE:include>)
+ 
+@@ -60,8 +60,8 @@
+   TARGETS Eigen3::Eigen
+   INCLUDE_DIRS ${EIGEN3_INCLUDE_DIR})
+ MODERNIZE_TARGET_LINK_LIBRARIES(${PROJECT_NAME} SCOPE PUBLIC
+-  TARGETS Boost::filesystem Boost::system Boost::serialization
+-  LIBRARIES ${Boost_FILESYSTEM_LIBRARY} ${Boost_SYSTEM_LIBRARY} ${Boost_SERIALIZATION_LIBRARY}
++  TARGETS Boost::filesystem Boost::serialization
++  LIBRARIES ${Boost_FILESYSTEM_LIBRARY} ${Boost_SERIALIZATION_LIBRARY}
+   INCLUDE_DIRS ${Boost_INCLUDE_DIRS})
+ TARGET_INCLUDE_DIRECTORIES(${PROJECT_NAME} PUBLIC $<INSTALL_INTERFACE:include>)
+ 
+--- a/include/pinocchio/autodiff/cppad.hpp
++++ b/include/pinocchio/autodiff/cppad.hpp
+@@ -17,6 +17,7 @@
+ 
+ #include <cppad/cppad.hpp>
+ #include <Eigen/Dense>
++#include <boost/mpl/int.hpp>
+ 
+ namespace boost
+ {

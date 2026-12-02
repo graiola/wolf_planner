@@ -27,6 +27,8 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ******************************************************************************/
 
+#include <cassert>
+
 #include "ocs2_oc/multiple_shooting/Helpers.h"
 
 #include <ocs2_core/control/FeedforwardController.h>

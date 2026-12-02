@@ -183,8 +183,6 @@ inline void callExecutable(const std::string& executable,
                            const std::vector<std::string>& args,
                            std::string* stdOutErrMessage,
                            const std::string* stdInMessage) {
-    std::string execName = filenameFromPath(executable);
-
     PipeHandler pipeMsg; // file descriptors used to communicate between processes
     pipeMsg.create();
 
@@ -248,7 +246,9 @@ inline void callExecutable(const std::string& executable,
         };
 
         std::vector<char*> args2(args.size() + 2);
-        args2[0] = toCharArray(execName);
+        // Preserve the compiler identity: GCC locates its own cc1 relative to
+        // argv[0]. A basename can resolve to a different toolchain on PATH.
+        args2[0] = toCharArray(executable);
         for (size_t i = 0; i < args.size(); i++) {
             args2[i + 1] = toCharArray(args[i]);
         }

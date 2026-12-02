@@ -47,7 +47,6 @@ class WolfPlannerRos {
   std::shared_ptr<rclcpp::AsyncParametersClient> parameterClient_;
   rclcpp::TimerBase::SharedPtr watchdog_;
   std::vector<std::string> contactNames_;
-  std::string robotName_;
   std::string controllerPrefix_;
   bool controllerRunning_ = false;
   bool faulted_ = false;

@@ -83,12 +83,34 @@ CommandInterface::CommandInterface(const rclcpp::Node::SharedPtr& node,
   boost::property_tree::read_info(referenceFile, referenceTree);
   initialGait_ = readGait(referenceTree, "defaultModeSequenceTemplate");
   loadGaits(gaitFile);
+  velocityGait_ = parameter(node, "velocity_gait", std::string{});
+  const bool allowGoals = parameter(node, "allow_goal_commands", true);
+  if (!velocityGait_.empty()) {
+    idleGait_ = parameter(node, "idle_gait", std::string("stance"));
+    if (!gaits_.count(velocityGait_) || !gaits_.count(idleGait_)) {
+      throw std::invalid_argument("velocity_gait and idle_gait must name valid configured gaits");
+    }
+    const auto& idleModes = gaits_.at(idleGait_).modeSequence;
+    if (!std::all_of(idleModes.begin(), idleModes.end(), [](auto mode) { return mode == 15; })) {
+      throw std::invalid_argument("idle_gait must keep all four feet in stance");
+    }
+    if (allowGoals) throw std::invalid_argument("velocity_gait requires allow_goal_commands=false and controller-selected twist commands");
+    velocityGaitPolicy_.emplace(parameter(node, "gait_linear_start", 0.03),
+        parameter(node, "gait_linear_stop", 0.01), parameter(node, "gait_angular_start", 0.04),
+        parameter(node, "gait_angular_stop", 0.02));
+  }
   velocitySubscription_ = node->create_subscription<geometry_msgs::msg::Twist>(topicPrefix + "/twist", 1,
       std::bind(&CommandInterface::velocityCallback, this, std::placeholders::_1));
-  goalSubscription_ = node->create_subscription<geometry_msgs::msg::PoseStamped>(topicPrefix + "/goal", 1,
-      std::bind(&CommandInterface::goalCallback, this, std::placeholders::_1));
-  gaitSubscription_ = node->create_subscription<std_msgs::msg::String>(topicPrefix + "/gait", 1,
-      std::bind(&CommandInterface::gaitCallback, this, std::placeholders::_1));
+  // Managed navigation owns goals and command arbitration. Its adapter disables
+  // this standalone input so a second goal source cannot bypass that authority.
+  if (allowGoals) {
+    goalSubscription_ = node->create_subscription<geometry_msgs::msg::PoseStamped>(topicPrefix + "/goal", 1,
+        std::bind(&CommandInterface::goalCallback, this, std::placeholders::_1));
+  }
+  if (!velocityGaitPolicy_) {
+    gaitSubscription_ = node->create_subscription<std_msgs::msg::String>(topicPrefix + "/gait", 1,
+        std::bind(&CommandInterface::gaitCallback, this, std::placeholders::_1));
+  }
   gaitListPublisher_ = node->create_publisher<std_msgs::msg::String>(topicPrefix + "/available_gaits",
       rclcpp::QoS(1).transient_local());
   std_msgs::msg::String list;
@@ -125,6 +147,13 @@ void CommandInterface::reset(const ocs2::SystemObservation& observation) {
   enabled_ = true;
   velocityActive_ = false;
   pendingGait_.reset();
+  if (velocityGaitPolicy_) {
+    velocityGaitPolicy_->reset();
+    requestedGait_ = idleGait_;
+    gaitSchedule_->setModeSchedule(ocs2::ModeSchedule({}, {15}));
+    gaitSchedule_->insertModeSequenceTemplate(gaits_.at(idleGait_), observation.time, observation.time + 2.0 * horizon_);
+    return;
+  }
   gaitSchedule_->setModeSchedule(initialModeSchedule_);
   const double start = initialModeSchedule_.eventTimes.empty() ? 0.0 : initialModeSchedule_.eventTimes.back();
   gaitSchedule_->insertModeSequenceTemplate(initialGait_, start, start + 2.0 * horizon_);
@@ -135,21 +164,33 @@ void CommandInterface::disable() {
   enabled_ = false;
   velocityActive_ = false;
   pendingGait_.reset();
+  if (velocityGaitPolicy_) velocityGaitPolicy_->reset();
 }
 
 void CommandInterface::preSolverRun(ocs2::scalar_t initTime, ocs2::scalar_t finalTime,
     const ocs2::vector_t&, const ocs2::ReferenceManagerInterface&) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!enabled_) return;
-  if (pendingGait_) {
-    gaitSchedule_->insertModeSequenceTemplate(*pendingGait_, finalTime, finalTime + finalTime - initTime);
-    pendingGait_.reset();
-  }
   if (velocityActive_ && std::chrono::duration<double>(
       std::chrono::steady_clock::now() - lastVelocityCommand_).count() > commandTimeout_) {
     referenceManager_->setTargetTrajectories(velocityTarget(ocs2::vector_t::Zero(4), observation_));
     velocityActive_ = false;
+    if (velocityGaitPolicy_) {
+      velocityGaitPolicy_->reset();
+      selectVelocityGait(false);
+    }
   }
+  if (pendingGait_) {
+    gaitSchedule_->insertModeSequenceTemplate(*pendingGait_, finalTime, finalTime + finalTime - initTime);
+    pendingGait_.reset();
+  }
+}
+
+void CommandInterface::selectVelocityGait(bool moving) {
+  const auto& gait = moving ? velocityGait_ : idleGait_;
+  if (gait == requestedGait_) return;
+  pendingGait_ = gaits_.at(gait);
+  requestedGait_ = gait;
 }
 
 ocs2::TargetTrajectories CommandInterface::poseTarget(const ocs2::vector_t& pose,
@@ -192,6 +233,11 @@ void CommandInterface::velocityCallback(const geometry_msgs::msg::Twist::ConstSh
   velocity(3) = std::clamp(velocity(3), -rotationVelocity_, rotationVelocity_);
   std::lock_guard<std::mutex> lock(mutex_);
   if (!enabled_) return;
+  if (velocityGaitPolicy_) {
+    const bool moving = velocityGaitPolicy_->update(velocity.head<2>().norm(), velocity(3));
+    selectVelocityGait(moving);
+    if (!moving) velocity.setZero();
+  }
   referenceManager_->setTargetTrajectories(velocityTarget(velocity, observation_));
   lastVelocityCommand_ = std::chrono::steady_clock::now();
   velocityActive_ = velocity.squaredNorm() > 0.0;

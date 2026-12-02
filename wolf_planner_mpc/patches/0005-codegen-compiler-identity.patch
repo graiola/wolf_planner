@@ -1,0 +1,33 @@
+--- a/ocs2_core/src/automatic_differentation/CppAdInterface.cpp
++++ b/ocs2_core/src/automatic_differentation/CppAdInterface.cpp
+@@ -97,7 +97,7 @@
+ 
+   // Compiler objects, compile to temporary shared library file to avoid interference between processes
+   CppAD::cg::ModelLibraryCSourceGen<scalar_t> libraryCSourceGen(sourceGen);
+-  CppAD::cg::GccCompiler<scalar_t> gccCompiler;
++  CppAD::cg::GccCompiler<scalar_t> gccCompiler(WOLF_PLANNER_MPC_CODEGEN_C_COMPILER);
+   CppAD::cg::DynamicModelLibraryProcessor<scalar_t> libraryProcessor(libraryCSourceGen, libraryName_ + tmpName_);
+   setCompilerOptions(gccCompiler);
+ 
+--- a/ocs2_thirdparty/include/cppad/cg/model/system/linux_system.hpp
++++ b/ocs2_thirdparty/include/cppad/cg/model/system/linux_system.hpp
+@@ -183,8 +183,6 @@
+                            const std::vector<std::string>& args,
+                            std::string* stdOutErrMessage,
+                            const std::string* stdInMessage) {
+-    std::string execName = filenameFromPath(executable);
+-
+     PipeHandler pipeMsg; // file descriptors used to communicate between processes
+     pipeMsg.create();
+ 
+@@ -248,7 +246,9 @@
+         };
+ 
+         std::vector<char*> args2(args.size() + 2);
+-        args2[0] = toCharArray(execName);
++        // Preserve the compiler identity: GCC locates its own cc1 relative to
++        // argv[0]. A basename can resolve to a different toolchain on PATH.
++        args2[0] = toCharArray(executable);
+         for (size_t i = 0; i < args.size(); i++) {
+             args2[i + 1] = toCharArray(args[i]);
+         }

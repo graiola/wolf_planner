@@ -15,8 +15,6 @@ class ContactForcesEstimator {
 
   ContactForcesEstimator();
 
-  void update();
-
   void setContactForces(const std::vector<vector3_t> &contact_forces);
 
   const std::vector<vector3_t>& getContactForces() const;

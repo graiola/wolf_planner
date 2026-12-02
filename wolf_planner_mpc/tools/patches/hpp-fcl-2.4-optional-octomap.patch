@@ -1,0 +1,15 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -131,8 +131,11 @@
+ endif()
+ 
+ # Optional dependencies
+-ADD_PROJECT_DEPENDENCY(octomap PKG_CONFIG_REQUIRES "octomap >= 1.6")
++# Register the exported dependency only when it is present. find_dependency()
++# inherits a consumer's REQUIRED flag, even for this optional build feature.
++FIND_PACKAGE(octomap QUIET)
+ if(octomap_FOUND)
++  ADD_PROJECT_DEPENDENCY(octomap PKG_CONFIG_REQUIRES "octomap >= 1.6")
+   SET(HPP_FCL_HAS_OCTOMAP TRUE)
+   string(REPLACE "." ";" VERSION_LIST ${octomap_VERSION})
+   list(GET VERSION_LIST 0 OCTOMAP_MAJOR_VERSION)

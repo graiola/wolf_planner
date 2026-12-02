@@ -13,6 +13,8 @@ void DefaultPlanner::setupLeggedInterface(const std::string& taskFile, const std
   // Preserve the shipped soft-constraint tuning while separating it from verbosity.
   const bool hardFriction = parameter(nodeHandle_, "hard_friction_constraint", false);
   leggedInterface_ = std::make_shared<LeggedInterface>(taskFile, urdfFile, referenceFile, hardFriction);
+  leggedInterface_->setModelCacheNamespace(modelCacheNodeIdentity(nodeHandle_),
+      parameter(nodeHandle_, "codegen_cache_directory", std::string{}));
   leggedInterface_->setupOptimalControlProblem(taskFile, urdfFile, referenceFile, verbose);
   mpc_ = std::make_shared<ocs2::SqpMpc>(leggedInterface_->mpcSettings(), leggedInterface_->sqpSettings(),
       leggedInterface_->getOptimalControlProblem(), leggedInterface_->getInitializer());

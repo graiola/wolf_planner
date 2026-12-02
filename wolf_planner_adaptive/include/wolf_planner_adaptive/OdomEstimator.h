@@ -15,8 +15,6 @@ class OdomEstimator {
 
   OdomEstimator();
 
-  void update();
-
   void setBaseLinearVelocity(const vector3_t &base_linear_velocity);
   const vector3_t& getBaseLinearVelocity() const;
 

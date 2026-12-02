@@ -63,12 +63,11 @@ void AdaptivePlannerReferenceManager::modifyReferences(scalar_t initTime, scalar
   const auto timeHorizon = finalTime - initTime;
   modeSchedule = gaitSchedulePtr_->getModeSchedule(initTime - timeHorizon, finalTime + timeHorizon);
 
-  terrainEstimatorPtr_->update();
-  contactForcesEstimatorPtr_->update();
-  odomEstimatorPtr_->update();
-
   TargetTrajectories newTargetTrajectories;
-  size_t nodeNum = targetTrajectories.timeTrajectory.size();
+  const size_t nodeNum = targetTrajectories.timeTrajectory.size();
+  newTargetTrajectories.timeTrajectory.reserve(nodeNum);
+  newTargetTrajectories.stateTrajectory.reserve(nodeNum);
+  newTargetTrajectories.inputTrajectory.reserve(nodeNum);
   // A sensor sample describes the current contact state, not every future
   // knot of the target horizon. Evaluate one reflex update per solve.
   detectReflexes(initTime);
@@ -86,7 +85,7 @@ void AdaptivePlannerReferenceManager::modifyReferences(scalar_t initTime, scalar
 
   }
 
-  targetTrajectories = newTargetTrajectories;
+  targetTrajectories = std::move(newTargetTrajectories);
 
   // Reflexes alter swing height; contact timing remains the commanded gait.
   updateSwingTrajectoryPlanner(modeSchedule);

@@ -21,9 +21,10 @@ generation.
 | `wolf_planner_adaptive` | Plane alignment, terrain-oriented friction and force-based swing reflexes |
 | `wolf_planner` | ROS 2 node, controller contract, reference publication, launch and robot configurations |
 
-`wolf_planner_perceptive` remains an excluded experiment (`COLCON_IGNORE`). Its
-terrain-perception dependencies and ROS integration require the port described
-in [the perceptive migration audit](docs/PERCEPTIVE_MIGRATION.md).
+The inactive ROS 1 perceptive experiment has been removed.
+[Its historical audit](docs/PERCEPTIVE_MIGRATION.md) records the requirements for
+a future ROS 2 terrain adapter; no terrain package is part of the supported
+dependency graph.
 The active transport is deliberately restricted to four point contacts and
 twelve actuated leg joints. A1, Aliengo, Go1 and Spot configuration assets are
 retained; model and simulation validation is specific to the tested robots.
@@ -39,9 +40,12 @@ cd ~/wolf_ros2_ws
 vcs import src < /path/to/wolf_planner/manifests/planner.repos
 ```
 
-The manifest pins the controller integration revisions. Reuse or move existing
-Wolf checkouts instead of creating duplicate packages in an existing Tactix
-workspace. The migration does not rewrite its managed Nav2 directory layout.
+This standalone manifest pins the coordinated controller integration revisions.
+Tactix C2 owns its managed workspace through the `nav2:ugv_ros2` provider
+manifest: WoLF repositories live below `source/planner/`, while robot descriptions
+remain below `source/nav2/`. Its source sync assembles both roots into one
+workspace. Use that managed manifest for C2, and reuse or move existing Wolf
+checkouts so an import cannot create duplicate packages.
 
 Install the normal Wolf controller dependencies and the numerical dependencies
 listed in [wolf_planner_mpc/README.md](wolf_planner_mpc/README.md). Pinocchio and
@@ -50,9 +54,9 @@ Pinocchio 2.7.0 and HPP-FCL 2.4.4. Newer Pinocchio/Coal combinations need their
 own compatibility check.
 
 ```sh
-source /opt/ros/humble/setup.bash
-colcon build --packages-up-to wolf_planner wolf_controller \
-  --parallel-workers 2 \
+source /opt/ros/jazzy/setup.bash
+CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
+  --packages-up-to wolf_planner wolf_controller --executor sequential \
   --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
   -DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON
 source install/setup.bash
@@ -61,8 +65,11 @@ source install/setup.bash
 The fetch option explicitly permits downloading the pinned HPIPM/BLASFEO pair.
 Omit it when those libraries are already installed. CMake 4 builds of the older
 pinned QP dependencies also need `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`.
-The optional `wolf-setup/support/build_planner_ros2.sh` helper uses installed QP
-dependencies and leaves the normal Wolf build lists unchanged.
+The `wolf-setup/support/build_workspace.sh --with-planner` helper builds this
+coordinated ROS 2 package set (`build_planner_ros2.sh` is a compatibility wrapper).
+The supported deployment target is ROS 2 Jazzy; the earlier
+Humble native test receipt remains historical evidence and does not qualify
+a Jazzy image.
 
 ## Run
 
@@ -111,11 +118,53 @@ Commands are relative to the robot namespace: `wolf_planner/twist`
 `wolf_planner/goal` (`geometry_msgs/msg/PoseStamped`), and `wolf_planner/gait`
 (`std_msgs/msg/String`). Read `wolf_planner/available_gaits` for accepted names.
 
+## Vision60 and Tactix
+
+The Vision60 description package owns its actual model and planner tuning.
+Launch `vision60_description/planner.launch.py` after its usual controller
+bringup, or include it with `launch_planner:=true` in the description-owned
+control launch. The adapter supplies a generated URDF with no simulator/control
+plugins, and selects the shared launch with:
+
+```text
+robot_model:=vision60 config_package:=vision60_description
+config_directory:=config/planner planning_frame:=world
+allow_goal_commands:=false velocity_gait:=trot idle_gait:=stance autostart:=false
+```
+
+This separation keeps robot assets and simulation parameters with their owner;
+`wolf_planner` does not duplicate or relabel another robot's dynamics.
+The managed export retains the physical sensor payload and its inertias, so
+the planner and controlled plant use the same 49.91 kg model. The explicit
+sensorless export is a separate standalone configuration.
+
+Tactix continues to use its Nav2 provider. Nav2 and direct teleoperation enter
+`wolf_controller/twist` and `wolf_controller/priority_twist`; the controller
+publishes its selected, bounded command to `wolf_planner/twist`. The planner
+consumes that single command stream. Managed mode disables standalone pose-goal
+and manual-gait subscriptions. The configured motion gait starts above explicit
+linear/yaw thresholds and uses lower stop thresholds to avoid chatter. Zero and
+expired commands select a zero-velocity target and schedule stance at the next
+solver horizon boundary; activation/rearm starts from stance. Silence expires
+under `command_timeout`, and controller deactivation stops the planner.
+MPC activation still requires the complete named reference contract. Arm control
+is outside the current twelve-leg-joint transport and remains future work.
+
+Vision60 tuning is a simulation candidate based on its description/SRDF. Both
+planners pass the native Jazzy integration gates with the managed 49.91 kg model,
+actual controller/WBID and selected-command gait transitions. The eleven-stream
+receiver matrix also passes with immediate rearm and fresh-reference adoption.
+See the [current validation record](docs/ROS2_ONLY_VALIDATION.md) for exact scope
+and model identity. Whole-system Tactix/Harmonic plant behavior and target timing
+remain separate acceptance gates; deterministic measured-state fixtures do not
+establish physical walking stability or hardware readiness.
+
 ## Design, verification and remaining integration work
 
 - [MPC audit and extraction decisions](docs/MPC_AUDIT.md)
 - [ROS 2 migration, interfaces and simulation checks](docs/ROS2_MPC_MIGRATION.md)
-- [Reproducible validation and recorded results](docs/VALIDATION.md)
+- [Current ROS 2-only validation and qualification boundary](docs/ROS2_ONLY_VALIDATION.md)
+- [Historical embedded SQP validation](docs/VALIDATION.md)
 - [Perceptive dependency migration and remaining algorithm fixes](docs/PERCEPTIVE_MIGRATION.md)
 - [Numerical backend, dependency versions and source provenance](wolf_planner_mpc/README.md)
 

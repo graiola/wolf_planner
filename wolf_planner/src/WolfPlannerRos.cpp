@@ -57,8 +57,6 @@ bool WolfPlannerRos::init() {
   const auto topicPrefix = parameter(node_, "topic_prefix", std::string("wolf_planner"));
   controllerPrefix_ = parameter(node_, "controller_prefix", std::string("wolf_controller"));
   if (topicPrefix.empty() || controllerPrefix_.empty()) throw std::invalid_argument("Topic prefixes must be nonempty");
-  robotName_ = node_->get_namespace();
-  if (!robotName_.empty() && robotName_.front() == '/') robotName_.erase(0, 1);
   autostart_ = parameter(node_, "autostart", false);
   observationTimeout_ = parameter(node_, "observation_timeout", 0.25);
   stateTimeout_ = parameter(node_, "controller_state_timeout", 1.0);
@@ -69,9 +67,7 @@ bool WolfPlannerRos::init() {
   }
   plannerLoader_ = std::make_shared<pluginlib::ClassLoader<PlannerInterface>>("wolf_planner_interface", "wolf_planner::PlannerInterface");
   planner_ = plannerLoader_->createSharedInstance(plannerType == "default" ? "wolf_planner::DefaultPlanner" : "wolf_planner::AdaptivePlanner");
-  planner_->setRobotName(robotName_);
   planner_->setTopicPrefix(topicPrefix);
-  planner_->setRobotBaseName(parameter(node_, "robot_base_name", std::string("base")));
   planner_->setup(node_, taskFile, urdfFile, referenceFile, parameter(node_, "verbose", false));
   planner_->setupMrt();
   contactNames_ = planner_->getLeggedInterface()->modelSettings().contactNames3DoF;
@@ -173,10 +169,15 @@ void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation::C
     publishReferences(observation);
     if (!policyReady_) firstPolicy_ = std::chrono::steady_clock::now();
     policyReady_ = true;
-    if (autostart_ && !autostartAttempted_ && !controlModePending_ &&
-        elapsed(firstPolicy_) >= autostartDelay_ && elapsed(lastModeRequest_) >= 0.2) {
-      if (currentMode_ == "EXT") autostartAttempted_ = true;
-      else requestControlMode("MPC");
+    if (autostart_ && !autostartAttempted_) {
+      // Observed adoption is authoritative even if the admission response is
+      // delayed. Otherwise a lost response could time out an already active MPC.
+      if (currentMode_ == "EXT") {
+        autostartAttempted_ = true;
+      } else if (!controlModePending_ && elapsed(firstPolicy_) >= autostartDelay_ &&
+                 elapsed(lastModeRequest_) >= 0.2) {
+        requestControlMode("MPC");
+      }
     }
     planner_->updateVisualization(observation);
   } catch (const std::exception& error) {
@@ -281,9 +282,10 @@ void WolfPlannerRos::requestControlMode(const std::string& mode) {
     if (generation != generation_) return;
     if (mode == "MPC") controlModePending_ = false;
     try {
-      if (future.get()->success) {
-        if (mode == "MPC") autostartAttempted_ = true;
-      } else {
+      // Service success acknowledges queue admission. Only controller-state
+      // telemetry confirms that the control thread actually entered EXT; an
+      // admitted request may still be rejected if references expire first.
+      if (!future.get()->success) {
         RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
             "Controller has not accepted mode %s; startup retries are bounded by startup_timeout", mode.c_str());
       }

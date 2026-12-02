@@ -6,20 +6,12 @@
 #include "wolf_planner_adaptive/TerrainEstimator.h"
 #include "wolf_planner_adaptive/SensorValidation.h"
 
-#include <iostream>
-
-
 namespace ocs2 {
 namespace legged_robot {
 
 TerrainEstimator::TerrainEstimator()
   :terrainNormal_(0.0,0.0,1.0), terrainCenter_(vector3_t::Zero())
 {
-}
-
-void TerrainEstimator::update()
-{
- // TODO
 }
 
 const vector3_t& TerrainEstimator::getTerrainNormal() const

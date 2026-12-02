@@ -19,6 +19,7 @@
 #include <ocs2_mpc/SystemObservation.h>
 #include <ocs2_oc/synchronized_module/SolverSynchronizedModule.h>
 #include <ocs2_oc/synchronized_module/ReferenceManagerInterface.h>
+#include "wolf_planner_interface/VelocityGaitPolicy.h"
 
 namespace wolf_planner {
 
@@ -51,6 +52,8 @@ class CommandInterface final : public ocs2::SolverSynchronizedModule {
                                      const ocs2::SystemObservation& observation,
                                      double duration) const;
   void loadGaits(const std::string& gaitFile);
+  /** Caller owns mutex_; only solver-boundary code mutates the gait schedule. */
+  void selectVelocityGait(bool moving);
 
   rclcpp::Node::SharedPtr node_;
   std::shared_ptr<ocs2::ReferenceManagerInterface> referenceManager_;
@@ -71,6 +74,8 @@ class CommandInterface final : public ocs2::SolverSynchronizedModule {
   ocs2::ModeSchedule initialModeSchedule_;
   ocs2::legged_robot::ModeSequenceTemplate initialGait_{{0.0, 1.0}, {15}};
   std::map<std::string, ocs2::legged_robot::ModeSequenceTemplate> gaits_;
+  std::optional<VelocityGaitPolicy> velocityGaitPolicy_;
+  std::string velocityGait_, idleGait_, requestedGait_;
   std::mutex mutex_;
   ocs2::SystemObservation observation_;
   bool enabled_ = false;

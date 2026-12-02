@@ -84,6 +84,23 @@ void checkConfigurations(const std::filesystem::path& robots, const std::filesys
   { std::ofstream output(invalidUrdfPath); output << invalidUrdf; }
   rejected((spot / "task.info").string(), invalidUrdfPath, (spot / "reference.info").string(),
       "Invalid URDF position limits for lf_haa_joint");
+
+  boost::property_tree::ptree taskTree;
+  boost::property_tree::read_info((spot / "task.info").string(), taskTree);
+  const auto invalidNames = (scratch / "invalid_names.info").string();
+  taskTree.put("model_settings.contactNames3DoF.[0]", "missing_contact");
+  boost::property_tree::write_info(invalidNames, taskTree);
+  rejected(invalidNames, (spot / "spot.urdf").string(), (spot / "reference.info").string(),
+      "Unknown contact body");
+  taskTree.put("model_settings.contactNames3DoF.[0]", "lh_foot");
+  boost::property_tree::write_info(invalidNames, taskTree);
+  rejected(invalidNames, (spot / "spot.urdf").string(), (spot / "reference.info").string(),
+      "four unique contact frames");
+  taskTree.put("model_settings.contactNames3DoF.[0]", "lf_foot");
+  taskTree.put("model_settings.jointNames.[0]", "lf_hfe_joint");
+  boost::property_tree::write_info(invalidNames, taskTree);
+  rejected(invalidNames, (spot / "spot.urdf").string(), (spot / "reference.info").string(),
+      "twelve unique scalar leg joints");
 }
 
 void checkAdaptivePlane(wolf_planner::LeggedInterface& model,
@@ -143,6 +160,8 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
   const auto& info = model.getCentroidalModelInfo();
   require(info.stateDim == 24 && info.inputDim == 24, "Wolf quadruped state/input contract changed");
   require(info.robotMass > 0.0, "Model mass must be positive");
+  std::cout << "MODEL mass_kg=" << info.robotMass << " state_dim=" << info.stateDim
+            << " input_dim=" << info.inputDim << '\n';
   require(model.getGeometryInterface().getNumCollisionPairs() > 0, "Self-collision model was accidentally omitted");
   const auto state = model.getInitialState();
   wolf_planner::SafetyChecker guard(info);
@@ -162,6 +181,8 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
   const auto approximation = dynamics.linearApproximation(0.0, state, input, precomputation);
   require(approximation.f.allFinite() && approximation.dfdx.allFinite() && approximation.dfdu.allFinite(),
       "Robot dynamics or derivatives are not finite");
+  require(approximation.f.head<3>().norm() < 1e-10,
+      "Nominal support force does not balance gravity for the actual robot mass");
   // Verify generated derivatives against central differences of the actual
   // centroidal model. Independent perturbations cover state and contact input.
   constexpr double epsilon = 1e-6;

@@ -38,9 +38,22 @@ angles, including multiple collision objects on a named link and index-based
 pairs. The parser still needs the original file and any referenced mesh assets
 when the interface is constructed.
 
-Apply patches in the listed order. These patches modify three copied files:
-`CppAdInterface.cpp` and `PinocchioGeometryInterface.{h,cpp}`. The manifest
-preserves every original hash, records each modified file's final hash, and
-lists the ordered patch chain when more than one patch changes the same file.
+`patches/0004-explicit-standard-includes.patch` adds explicit `<cassert>`
+includes wherever retained solver/model sources use the standard assertion
+macro. Earlier Eigen headers happened to supply that declaration transitively;
+Eigen 5 no longer does. This patch changes includes only, with no arithmetic
+or assertion-condition changes.
+
+`patches/0005-codegen-compiler-identity.patch` selects the native C compiler
+configured by Wolf's CMake wrapper and passes its absolute executable path as
+`argv[0]`. GCC uses that identity to locate its internal `cc1` executable. The
+upstream basename-only invocation could select a different compiler directory
+from `PATH`, even when `execv()` launched the intended absolute binary. The
+generated C sources, optimization flags and numerical calculations are unchanged.
+
+Apply patches in the listed order. The manifest preserves every original hash,
+records each modified file's final hash, and lists the ordered patch chain when
+more than one patch changes the same file. `tools/verify_vendor.py` verifies
+all files and reverses/replays the complete series in a temporary directory.
 
 Build and packaging files are Wolf-owned and live outside the snapshot.

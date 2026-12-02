@@ -7,7 +7,7 @@
 
 namespace wolf_planner {
 OdomReceiver::OdomReceiver(const rclcpp::Node::SharedPtr& node, std::shared_ptr<OdomEstimator> estimator,
-    const std::string& /*robotName*/, const std::string& worldFrame)
+    const std::string& worldFrame)
     : node_(node), ptr_(std::move(estimator)), worldFrame_(worldFrame),
       timeout_(parameter<double>(node, "sensor_timeout", 0.5)) {
   if (!std::isfinite(timeout_) || timeout_ <= 0.0) {

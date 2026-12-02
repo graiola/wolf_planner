@@ -18,7 +18,7 @@ using namespace legged_robot;
 class OdomReceiver final : public SolverSynchronizedModule {
  public:
   OdomReceiver(const rclcpp::Node::SharedPtr& node,
-      std::shared_ptr<OdomEstimator> estimator, const std::string& robotName,
+      std::shared_ptr<OdomEstimator> estimator,
       const std::string& worldFrame = "world");
 
   void preSolverRun(scalar_t initTime, scalar_t finalTime, const vector_t& currentState,
