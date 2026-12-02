@@ -2,14 +2,16 @@
 
 This migration keeps the numerical solver in `wolf_planner`, ports the active
 default/adaptive runtime to ROS 2, and adds the matching controller/WBID contract.
-Use the coordinated repository versions in
-[planner.repos](../manifests/planner.repos). A planner-only checkout against an
-older controller is deliberately rejected by the contract handshake.
+Install the coordinated repository versions through `wolf-setup`, or through
+Tactix's existing managed workspace. The planner accompanies the controller in
+the normal install and robot launch. A planner-only checkout against an older
+controller is deliberately rejected by the contract handshake.
 
 ## Source layout
 
-Importing the manifest with `vcs import src` places these sibling repositories
-under `src/planner/`:
+The runtime remains a reusable set of source repositories. The advanced
+[planner.repos](../manifests/planner.repos) manifest places these siblings under
+`src/planner/` when maintainers import it with `vcs import src`:
 
 | Repository | Role in this workspace |
 | --- | --- |
@@ -20,9 +22,12 @@ under `src/planner/`:
 | `wolf_controller_utils` | Existing controller support dependency |
 | `wolf_msgs` | Existing ROS 2 message/service definitions; no separate OCS2 messages |
 | `wolf_estimation` | Existing controller estimation dependency |
-| `wolf-setup` | ROS 2 Jazzy workspace provisioning and optional planner build |
+| `wolf-setup` | ROS 2 Jazzy workspace provisioning; controller and planner built together by default |
 
-This manifest owns a standalone workspace. Tactix C2's `nav2:ugv_ros2` provider
+Normal standalone installation uses the coordinated WoLF checkout selected by
+`wolf-setup`, including the public robot descriptions. The smaller manifest
+above is for custom builds and does not include those description/simulator
+dependencies. Tactix C2's `nav2:ugv_ros2` provider
 manifest owns its managed layout: the seven WoLF runtime repositories live below
 `source/planner/`, while Vision60, Themis and Humvee descriptions remain below
 `source/nav2/`. C2 source sync assembles both roots into the single
@@ -42,11 +47,20 @@ The inactive ROS 1 perceptive source was removed on 2026-12-02. Its historical
 audit is retained as future requirements; no ROS 1/ANYbotics terrain package is
 installed or discovered.
 
-For a clean ROS 2 workspace, follow the root README's import/build commands.
-Use `-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the pinned HPIPM/BLASFEO pair,
-or supply installed libraries through `CMAKE_PREFIX_PATH`. The default does not
-perform an implicit network download. This migration does not switch WBID's
-existing optimization backend.
+For a clean ROS 2 workspace, follow the root README's `wolf-setup` installation
+and paired launch. Setup provisions the pinned numerical pair, builds the
+controller/planner closure, and supplies `WOLF_PLANNER_MPC_NUMERICAL_PREFIX` to
+the package. The resulting ament environment hook makes the normal workspace
+`install/setup.bash` sufficient for runtime library discovery and downstream
+CMake builds. It checks both package configurations and imported libraries
+against the selected prefix, rather than recording an unrelated numerical ABI.
+The prefix must remain at its configured path; moving it requires rebuilding.
+
+For a manual CMake build, use `-DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON` to fetch the
+pinned HPIPM/BLASFEO pair, or supply installed libraries through
+`CMAKE_PREFIX_PATH`. The raw package defaults to no network download; setup's
+normal installation explicitly enables provisioning, with an offline option
+for prepared dependencies. WBID retains its existing optimization backend.
 
 The tested numerical dependency generation is Pinocchio 2.7.0/HPP-FCL 2.4.4.
 ROS distribution selection alone does not select a proven numerical dependency
@@ -72,31 +86,30 @@ cache between unlike machines is not a validated deployment procedure.
 
 ## Launch and configuration
 
-The main launch file starts the planner and optionally RViz 2. It expects the
-robot's usual controller/simulator bringup to be running separately.
+Use the robot's existing launch as the normal entry point:
 
 ```sh
-ros2 launch wolf_planner launch_planner.launch.py \
-  robot_name:=spot robot_model:=spot planner_type:=default \
-  use_sim_time:=true autostart:=false
+ros2 launch spot_description controller.launch.xml robot_name:=spot
+# Or: ros2 launch go1_description controller.launch.xml robot_name:=go1
 ```
 
-Use `planner_type:=adaptive` for plane/reflex adaptation. Per-plugin wrapper
-launch files are also provided. The main launch accepts `urdf_file`,
-`task_file`, `reference_file`, `gait_file`, `params_file`, `planning_frame`,
-`controller_prefix`, `controller_node`, `hard_friction_constraint`, `visualize`,
-`config_package`, `config_directory`, `allow_goal_commands`,
-`codegen_cache_directory`, the managed velocity-gait parameters below and `rviz`.
-An additional parameter file is applied last, allowing deployment
-configuration to override defaults deliberately.
+Spot/Go1's robot entry points, Vision60's `control.launch.py` and the generic
+controller bringup default to `launch_planner:=true` and
+`planner_autostart:=true`. The operator must still request stand-up. Autostart
+waits for the actual ACTIVE posture, a valid policy, subscribers and complete
+fresh references before requesting guarded MPC mode. It never requests a
+posture, lifecycle activation or body motion.
 
-For combined bringup, the coordinated controller's existing entry point accepts
-the optional planner:
+The description adapter exports the planner URDF from the selected robot xacro,
+including the chosen physical sensor payload. Paired commands use only the
+controller-selected twist: pose goals/manual gait commands are disabled,
+nonzero motion selects `trot`, and zero or stale motion selects `stance`. The
+same namespace and clock reach both components. The generic entry point also
+accepts all configuration overrides:
 
 ```sh
 ros2 launch wolf_controller wolf_controller_bringup.launch.xml \
-  robot_model:=spot robot_name:=spot launch_planner:=true \
-  planner_type:=adaptive planner_autostart:=false use_sim_time:=true
+  robot_model:=spot robot_name:=spot planner_type:=adaptive use_sim_time:=true
 ```
 
 Its `planner_urdf_file`, `planner_task_file`, `planner_reference_file`,
@@ -107,6 +120,31 @@ the delayed controller spawner retains its namespace/clock after the enclosing
 launch scope exits. Additional planner YAML is still applied last. Normal robot
 descriptions, controller configuration and simulator dependencies remain required
 by that entry point.
+
+Use `launch_planner:=false` for a controller-only session, or
+`planner_autostart:=false` to observe policies before manually requesting guarded
+MPC mode. These are explicit development/diagnostic options.
+
+### Separate planner node for debugging
+
+The shared planner launch and per-plugin wrappers remain available when a
+developer already has the controller running. Supply its exact generated robot
+model, matching namespace and configuration:
+
+```sh
+ros2 launch wolf_planner launch_planner.launch.py \
+  robot_name:=spot robot_model:=spot urdf_file:=/absolute/path/to/spot.urdf \
+  planner_type:=default use_sim_time:=true autostart:=false
+```
+
+Use `planner_type:=adaptive` for plane/reflex adaptation. The shared launch
+accepts `urdf_file`, `task_file`, `reference_file`, `gait_file`, `params_file`,
+`planning_frame`, `controller_prefix`, `controller_node`,
+`hard_friction_constraint`, `visualize`, `config_package`, `config_directory`,
+`allow_goal_commands`, `codegen_cache_directory`, the managed velocity-gait
+parameters below and `rviz`. An additional parameter file is applied last.
+Vision60's standalone `planner.launch.py` adapter supplies its description-owned
+files. Standalone launches keep autostart disabled unless explicitly enabled.
 
 The bundled models are examples of the required reduced model. At startup the
 planner checks four point contacts, twelve actuated joints, unique contact names
@@ -128,6 +166,9 @@ to the SQP problem or replace deployment-specific controller limits.
 
 ### Principal runtime parameters
 
+These are node/standalone defaults. Paired robot launches override `autostart`
+to true, disable pose goals, and configure the managed velocity gait.
+
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `planning_frame` | `world` | Actual common inertial frame, without a leading slash |
@@ -144,7 +185,7 @@ to the SQP problem or replace deployment-specific controller limits.
 | `observation_timeout` | `0.25 s` | Maximum steady receipt age of controller observations |
 | `controller_state_timeout` | `1.0 s` | Maximum steady receipt age of controller-state messages |
 | `command_timeout` | `0.5 s` | Converts an expired nonzero twist command to a zero-velocity target |
-| `velocity_gait` | empty | Opt-in gait for controller-selected motion; managed Vision60 selects `trot` |
+| `velocity_gait` | empty | Gait for controller-selected motion; paired robot launches select `trot` |
 | `idle_gait` | `stance` | Managed zero/timeout gait; must use all four contacts |
 | `gait_linear_start` / `gait_linear_stop` | `0.03` / `0.01 m/s` | Planar velocity hysteresis; start must exceed stop |
 | `gait_angular_start` / `gait_angular_stop` | `0.04` / `0.02 rad/s` | Yaw-rate hysteresis; start must exceed stop |

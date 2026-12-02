@@ -141,4 +141,6 @@ sha256sum "$prefix/lib/libhpp-fcl.so" "$prefix/lib/libpinocchio.so" > "$receipt/
   printf 'export LD_LIBRARY_PATH=%q${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n' "$prefix/lib"
   printf 'export PKG_CONFIG_PATH=%q${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}\n' "$prefix/lib/pkgconfig"
 } > "$prefix/setup.bash"
-printf 'Installed coherent numerical pair at %s\nSource %s/setup.bash before building Wolf.\n' "$prefix" "$prefix"
+printf 'Installed coherent numerical pair at %s\n' "$prefix"
+printf 'For ROS builds, set WOLF_PLANNER_MPC_NUMERICAL_PREFIX=%s; source the workspace install/setup.bash at runtime.\n' "$prefix"
+printf 'Standalone consumers can source %s/setup.bash.\n' "$prefix"

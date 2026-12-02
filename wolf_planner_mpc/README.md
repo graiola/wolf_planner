@@ -4,16 +4,21 @@
 
 ## Coherent ROS 2 Jazzy dependency installation
 
+The normal [wolf-setup installation](../README.md#install-and-launch-the-paired-stack)
+provisions these dependencies and builds the controller and planner together.
+Source only the resulting workspace's `install/setup.bash` in runtime shells.
+The commands below are for maintainers preparing a custom numerical prefix or
+an image base layer.
+
 Use one numerical ABI throughout the ROS process. The source-owned installer
 builds the retained HPP-FCL/Pinocchio pair against the same system Eigen, Boost,
 Assimp and URDFDOM used by the controller. It performs no system package changes:
 
 ```sh
 source /opt/ros/jazzy/setup.bash
-./tools/install_numerical_dependencies.sh \
-  --prefix /opt/wolf_numerics --build-root /tmp/wolf-numerics-build \
+./wolf_planner_mpc/tools/install_numerical_dependencies.sh \
+  --prefix "$HOME/wolf_ws/numerical" --build-root /tmp/wolf-numerics-build \
   --jobs 2 --fetch
-source /opt/wolf_numerics/setup.bash
 ```
 
 The prefix must be writable by the invoking user. A user workspace prefix works
@@ -27,7 +32,9 @@ stay pinned. Optional robot-example assets and Qhull source are not fetched.
 Offline builds omit `--fetch` and reuse clean exact source checkouts beneath
 `<build-root>/sources/`.
 
-`setup.bash` exports the CMake, loader and pkg-config paths. The installer stores
+The prefix's `setup.bash` is available for standalone CMake consumers and
+dependency provisioning. ROS packages use the ament hook described below, so a
+normal paired deployment does not require sourcing it separately. The installer stores
 source revisions, compatibility patch digests, CMake caches, library hashes and the resolved runtime shared
 library closure beneath `share/wolf_planner_mpc/numerical-toolchain/`. Keep the
 same base-system libraries in builder and runtime images; copying the two
@@ -71,12 +78,40 @@ There is no mandatory OpenMP, Boost.Log, Python, Raisim, MPC-Net, external QP-te
 
 ## Build with ROS 2
 
-From a sourced ROS 2 workspace with the regular Wolf dependencies:
+`wolf-setup/support/build_workspace.sh` selects the paired package closure and
+passes the numerical prefix automatically. For a manually managed workspace,
+with ROS and the regular Wolf dependencies available:
 
 ```sh
-colcon build --packages-up-to wolf_planner \
-  --cmake-args -DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON
+colcon build --packages-up-to wolf_controller wolf_planner \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release \
+  -DWOLF_PLANNER_MPC_NUMERICAL_PREFIX="$HOME/wolf_ws/numerical" \
+  -DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON
+source install/setup.bash
 ```
+
+`WOLF_PLANNER_MPC_NUMERICAL_PREFIX` selects an existing absolute numerical
+installation. CMake prioritizes it during dependency discovery and verifies
+that the actual Pinocchio/HPP-FCL package configurations and imported libraries
+resolve within that same prefix. A mismatched cached package or copied config
+with an external library path fails configuration.
+
+The installed ament hook exports the prefix through `CMAKE_PREFIX_PATH`, its
+actual imported library directories through `LD_LIBRARY_PATH`, and existing
+pkg-config directories through `PKG_CONFIG_PATH`. Both isolated and merged
+colcon installs use the standard `install/setup.bash`; repeated sourcing does
+not duplicate paths or discard an existing environment. An external prefix
+such as `/opt/wolf_numerics` works the same way. Leave the option empty for
+libraries already supplied by a system/ROS underlay, or for standalone CMake
+builds that do not need a ROS environment hook.
+
+The selected prefix is an installation contract, not a relocation feature.
+The retained Pinocchio export and configured code-generation compiler can
+contain absolute paths. Preserve their locations between image builder and
+runtime layers, and rebuild after moving the numerical installation. This hook
+does not copy system libraries, replace the system ABI, or change solver code.
+The [native installation gate](../tests/runtime_environment/README.md) checks
+fresh-shell loading of the real libraries and rejects mismatched prefixes.
 
 The fetch flag is an explicit network opt-in. Omit it when HPIPM and BLASFEO are already installed and discoverable through `CMAKE_PREFIX_PATH`. An offline build uses the same installed-library mode. The package deliberately fails with an actionable message rather than silently downloading missing software.
 

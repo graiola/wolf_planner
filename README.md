@@ -29,107 +29,78 @@ The active transport is deliberately restricted to four point contacts and
 twelve actuated leg joints. A1, Aliengo, Go1 and Spot configuration assets are
 retained; model and simulation validation is specific to the tested robots.
 
-## Workspace and build
+## Install and launch the paired stack
 
-Use [manifests/planner.repos](manifests/planner.repos) to put the coordinated
-repositories under `src/planner/` in a clean workspace:
-
-```sh
-mkdir -p ~/wolf_ros2_ws/src
-cd ~/wolf_ros2_ws
-vcs import src < /path/to/wolf_planner/manifests/planner.repos
-```
-
-This standalone manifest pins the coordinated controller integration revisions.
-Tactix C2 owns its managed workspace through the `nav2:ugv_ros2` provider
-manifest: WoLF repositories live below `source/planner/`, while robot descriptions
-remain below `source/nav2/`. Its source sync assembles both roots into one
-workspace. Use that managed manifest for C2, and reuse or move existing Wolf
-checkouts so an import cannot create duplicate packages.
-
-Install the normal Wolf controller dependencies and the numerical dependencies
-listed in [wolf_planner_mpc/README.md](wolf_planner_mpc/README.md). Pinocchio and
-HPP-FCL must be a compatible pair; the recorded numerical validation uses
-Pinocchio 2.7.0 and HPP-FCL 2.4.4. Newer Pinocchio/Coal combinations need their
-own compatibility check.
+Use [wolf-setup](https://github.com/graiola/wolf-setup) to install the coordinated
+controller, planner, numerical dependencies and public robot descriptions into
+one workspace. The supported target is Ubuntu 24.04, ROS 2 Jazzy and Gazebo
+Harmonic.
 
 ```sh
-source /opt/ros/jazzy/setup.bash
-CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
-  --packages-up-to wolf_planner wolf_controller --executor sequential \
-  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-  -DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON
-source install/setup.bash
+git clone https://github.com/graiola/wolf-setup.git
+cd wolf-setup
+./install.sh --install all --workspace "$HOME/wolf_ws"
+source "$HOME/wolf_ws/install/setup.bash"
+ros2 launch spot_description controller.launch.xml robot_name:=spot
 ```
 
-The fetch option explicitly permits downloading the pinned HPIPM/BLASFEO pair.
-Omit it when those libraries are already installed. CMake 4 builds of the older
-pinned QP dependencies also need `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`.
-The `wolf-setup/support/build_workspace.sh --with-planner` helper builds this
-coordinated ROS 2 package set (`build_planner_ros2.sh` is a compatibility wrapper).
-The supported deployment target is ROS 2 Jazzy; the earlier
-Humble native test receipt remains historical evidence and does not qualify
-a Jazzy image.
+The normal install includes MPC and fetches the pinned numerical sources. The
+workspace's standard `setup.bash` loads its ROS underlay and numerical paths;
+there is no second numerical setup command. Use the same source command in each
+new shell. `wolf-setup` documents offline dependency caches, custom numerical
+prefixes and the explicit `--controller-only` installation option.
 
-## Run
+The robot's existing launch starts its simulator/controller and planner together.
+Use `go1_description controller.launch.xml robot_name:=go1` for Go1. Both paired launches default
+to `launch_planner:=true` and `planner_autostart:=true`; the same defaults apply to
+`wolf_controller wolf_controller_bringup.launch.xml`. The description adapter
+generates the planner model from the selected robot xacro, including its sensor
+payload, and shares the robot namespace and simulation clock with the controller.
+Use `planner_type:=adaptive` to select the adaptive plugin.
 
-Start the robot's usual ROS 2 controller and simulator separately, then launch
-the planner in the same namespace:
+**Launching does not stand up or move the robot.** The operator must request the
+normal stand-up action, for example in a second sourced shell:
 
 ```sh
-ros2 launch wolf_planner launch_planner.launch.py \
-  robot_model:=spot planner_type:=default robot_name:=spot use_sim_time:=true
+ros2 service call /spot/wolf_controller/stand_up std_srvs/srv/Trigger '{}'
 ```
 
-Use `planner_type:=adaptive` for the adaptive plugin. File arguments can override
-the bundled URDF, `task.info`, `reference.info` and gait definitions.
+After the controller reaches ACTIVE, the planner validates the named joint and
+contact contract, computes a policy, and waits for the complete fresh reference
+stream. Only then does autostart request guarded MPC mode. The controller's
+telemetry reports this mode as `EXT`. Commands still pass through the controller's
+priority arbitration; an idle command keeps the planner in stance.
 
-The coordinated controller branch also supports combined bringup through its
-existing ROS 2 entry point:
-
-```sh
-ros2 launch wolf_controller wolf_controller_bringup.launch.xml \
-  robot_model:=spot robot_name:=spot launch_planner:=true \
-  planner_type:=default planner_autostart:=false use_sim_time:=true
-```
-
-The normal robot descriptions and simulator dependencies must be installed for
-that controller entry point. Planner file overrides use the `planner_` prefix
-there, for example `planner_task_file` and `planner_params_file`. Both nodes use
-the same robot namespace. The default controller-only launch remains available
-with `launch_planner:=false`.
-
-The planner waits for an ACTIVE controller, validates its named joint/contact
-contract, computes a policy, and checks the reference subscribers before
-publishing. Automatic mode selection is disabled by default. With a complete
-fresh stream, request the guarded MPC action:
+For controller development, use `launch_planner:=false`. To start both nodes but
+select MPC manually, use `planner_autostart:=false`, then request the guarded
+action after readiness:
 
 ```sh
 ros2 service call /spot/wolf_controller/set_control_mode \
   wolf_msgs/srv/String '{data: MPC}'
 ```
 
-This selects the existing `EXT` controller mode through its MPC guard. The
-telemetry still reports `EXT`. `autostart:=true` requests this action after
-readiness; it does not stand up or activate the robot.
-
-Commands are relative to the robot namespace: `wolf_planner/twist`
-(`geometry_msgs/msg/Twist`, metres/second and radians/second),
-`wolf_planner/goal` (`geometry_msgs/msg/PoseStamped`), and `wolf_planner/gait`
-(`std_msgs/msg/String`). Read `wolf_planner/available_gaits` for accepted names.
+Planner file overrides use the `planner_` prefix in the controller entry point,
+for example `planner_task_file` and `planner_params_file`. A robot with a modified
+model or extra actuators needs matching description-owned configuration; the
+current planner transport supports twelve leg joints and four point contacts.
 
 ## Vision60 and Tactix
 
 The Vision60 description package owns its actual model and planner tuning.
-Launch `vision60_description/planner.launch.py` after its usual controller
-bringup, or include it with `launch_planner:=true` in the description-owned
-control launch. The adapter supplies a generated URDF with no simulator/control
-plugins, and selects the shared launch with:
+Tactix uses its existing `vision60_description control.launch.py` entry point,
+which starts the controller and planner together by default. Tactix supplies the
+namespace, simulator and description arguments; no separate planner process
+command is needed. The private description is supplied through the authorized
+managed source graph and is not downloaded by the public standalone setup.
+
+The description adapter supplies a generated URDF with no simulator/control
+plugins, and selects the shared planner launch with:
 
 ```text
 robot_model:=vision60 config_package:=vision60_description
 config_directory:=config/planner planning_frame:=world
-allow_goal_commands:=false velocity_gait:=trot idle_gait:=stance autostart:=false
+allow_goal_commands:=false velocity_gait:=trot idle_gait:=stance autostart:=true
 ```
 
 This separation keeps robot assets and simulation parameters with their owner;
@@ -150,6 +121,12 @@ under `command_timeout`, and controller deactivation stops the planner.
 MPC activation still requires the complete named reference contract. Arm control
 is outside the current twelve-leg-joint transport and remains future work.
 
+Tactix C2 owns its managed workspace through the `nav2:ugv_ros2` provider
+manifest: WoLF repositories live below `source/planner/`, while robot descriptions
+remain below `source/nav2/`. Its source sync assembles both roots into one
+workspace. Continue using that managed workflow; a second import or planner
+workspace would duplicate the same packages.
+
 Vision60 tuning is a simulation candidate based on its description/SRDF. Both
 planners pass the native Jazzy integration gates with the managed 49.91 kg model,
 actual controller/WBID and selected-command gait transitions. The eleven-stream
@@ -159,10 +136,72 @@ and model identity. Whole-system Tactix/Harmonic plant behavior and target timin
 remain separate acceptance gates; deterministic measured-state fixtures do not
 establish physical walking stability or hardware readiness.
 
+## Advanced builds and standalone planner debugging
+
+[manifests/planner.repos](manifests/planner.repos) is an immutable source manifest
+for maintainers constructing a custom workspace. It pins the coordinated
+controller integration, but does not include the robot descriptions and full
+simulator dependencies provided by `wolf-setup` or Tactix. In a clean workspace:
+
+```sh
+mkdir -p ~/wolf_ros2_ws/src
+cd ~/wolf_ros2_ws
+vcs import src < /path/to/wolf_planner/manifests/planner.repos
+```
+
+Reuse existing checkouts when working in an established workspace. Install the
+normal controller dependencies and the coherent numerical pair documented in
+[wolf_planner_mpc/README.md](wolf_planner_mpc/README.md), then build both targets:
+
+```sh
+source /opt/ros/jazzy/setup.bash
+CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
+  --packages-up-to wolf_controller wolf_planner --executor sequential \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+  -DWOLF_PLANNER_MPC_NUMERICAL_PREFIX="$HOME/wolf_ros2_ws/numerical" \
+  -DWOLF_PLANNER_MPC_FETCH_QP_DEPS=ON
+source install/setup.bash
+```
+
+The numerical-prefix option selects the already provisioned Pinocchio/HPP-FCL
+installation and records its paths in the package's ament environment hook.
+The imported packages and libraries must belong to that same prefix. Keep the
+prefix at its configured location, including when copying an image's builder
+artifacts into its runtime layer. Moving the prefix requires rebuilding the
+dependent installation. The setup helper passes this option automatically.
+
+The raw CMake fetch option permits downloading the pinned HPIPM/BLASFEO pair;
+omit it when those libraries are already installed. CMake 4 also needs
+`-DCMAKE_POLICY_VERSION_MINIMUM=3.5` for those older pinned dependencies. Newer
+Pinocchio/Coal combinations require their own compatibility check. Historical
+Humble tests do not qualify the supported Jazzy deployment.
+
+To debug a planner against an already running controller, first start that
+robot's launch with `launch_planner:=false`, then use the standalone planner
+launch in the same namespace with the exact matching generated model:
+
+```sh
+ros2 launch wolf_planner launch_planner.launch.py \
+  robot_model:=spot robot_name:=spot urdf_file:=/absolute/path/to/spot.urdf \
+  planner_type:=default use_sim_time:=true autostart:=false
+```
+
+Standalone launch defaults remain conservative: `autostart:=false` and the
+explicit developer goal/gait interfaces are available. For Vision60, its
+`planner.launch.py` adapter supplies the matching description-owned files and
+also defaults to `planner_autostart:=false` when launched directly. File arguments
+can override `task.info`, `reference.info`, gait definitions and additional ROS
+parameters. Direct goal/gait commands use `wolf_planner/goal`
+(`geometry_msgs/msg/PoseStamped`) and `wolf_planner/gait` (`std_msgs/msg/String`);
+read `wolf_planner/available_gaits` for accepted names. Managed paired launches
+disable those subscriptions and consume only the controller-selected
+`wolf_planner/twist` (`geometry_msgs/msg/Twist`, metres/second and radians/second).
+
 ## Design, verification and remaining integration work
 
 - [MPC audit and extraction decisions](docs/MPC_AUDIT.md)
 - [ROS 2 migration, interfaces and simulation checks](docs/ROS2_MPC_MIGRATION.md)
+- [Paired deployment environment and generated-model checks](docs/PAIRED_DEPLOYMENT_VALIDATION.md)
 - [Current ROS 2-only validation and qualification boundary](docs/ROS2_ONLY_VALIDATION.md)
 - [Historical embedded SQP validation](docs/VALIDATION.md)
 - [Perceptive dependency migration and remaining algorithm fixes](docs/PERCEPTIVE_MIGRATION.md)

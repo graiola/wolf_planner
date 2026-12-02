@@ -7,6 +7,11 @@ option(WOLF_PLANNER_MPC_STANDALONE "Build without ament/ROS" OFF)
 option(WOLF_PLANNER_MPC_BUILD_ROBOTICS "Build the centroidal/Pinocchio robot model" ON)
 option(WOLF_PLANNER_MPC_FETCH_QP_DEPS "Download pinned HPIPM and BLASFEO if absent" OFF)
 option(WOLF_PLANNER_MPC_BUILD_TESTS "Build numerical regression tests" ${BUILD_TESTING})
+set(WOLF_PLANNER_MPC_NUMERICAL_PREFIX "" CACHE PATH
+  "Coherent Pinocchio/HPP-FCL installation exported by the ROS environment")
+if(WOLF_PLANNER_MPC_NUMERICAL_PREFIX)
+  list(PREPEND CMAKE_PREFIX_PATH "${WOLF_PLANNER_MPC_NUMERICAL_PREFIX}")
+endif()
 set(WOLF_PLANNER_MPC_CODEGEN_C_COMPILER "${CMAKE_C_COMPILER}" CACHE FILEPATH
   "Absolute C compiler path available at runtime for generated model libraries")
 if(NOT IS_ABSOLUTE "${WOLF_PLANNER_MPC_CODEGEN_C_COMPILER}" OR
@@ -142,6 +147,12 @@ else()
   ament_export_dependencies(Eigen3 Boost Threads)
   if(WOLF_PLANNER_MPC_BUILD_ROBOTICS)
     ament_export_dependencies(pinocchio hpp-fcl)
+  endif()
+  if(WOLF_PLANNER_MPC_NUMERICAL_PREFIX)
+    include(cmake/numerical_environment.cmake)
+    wolf_planner_mpc_numerical_environment_hooks(
+      "${WOLF_PLANNER_MPC_NUMERICAL_PREFIX}" numerical_environment_hooks)
+    ament_environment_hooks(${numerical_environment_hooks})
   endif()
   # Register both imported targets and the runtime library-path environment
   # hook; isolated colcon installs must be discoverable after sourcing setup.

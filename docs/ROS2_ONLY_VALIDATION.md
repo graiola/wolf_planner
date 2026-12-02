@@ -5,6 +5,11 @@ This record covers the ROS 2-only modernization. The earlier
 embedded SQP migration; it does not qualify subsequent changes or a deployed
 Jazzy robot image.
 
+The subsequent paired-install/launch refinement has its own focused
+[environment and public-model validation record](PAIRED_DEPLOYMENT_VALIDATION.md).
+The results below remain the modernization baseline; they are not rerun or
+relabeled by that packaging-only follow-up.
+
 ## Tested environment
 
 The native build uses the official RoboStack Jazzy and conda-forge packages on
@@ -146,8 +151,9 @@ cannot silently fall back to the bundled Spot fixture.
 
 ## Reproducible gates
 
-Build and source the coherent numerical prefix and controller/planner workspace
-using the [numerical build instructions](../wolf_planner_mpc/README.md).
+Build the coherent numerical prefix and controller/planner workspace using the
+[numerical build instructions](../wolf_planner_mpc/README.md), then source the
+workspace's `install/setup.bash`.
 Then run the source-level gates:
 
 ```sh

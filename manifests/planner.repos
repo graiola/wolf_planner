@@ -1,6 +1,7 @@
-# Import with: vcs import src < manifests/planner.repos
-# For a clean workspace. Reuse/move existing WoLF checkouts instead of importing
-# duplicate packages alongside a Tactix managed workspace.
+# Advanced source selection: vcs import src < manifests/planner.repos
+# Normal installs use wolf-setup's paired controller/planner source graph.
+# This smaller manifest omits robot descriptions and simulator dependencies.
+# Use only in a clean custom workspace; reuse existing checkouts in Tactix.
 # Every revision is immutable. The planner entry selects the validated source
 # commit before this manifest-only coordination commit; runtime code is identical.
 repositories:
