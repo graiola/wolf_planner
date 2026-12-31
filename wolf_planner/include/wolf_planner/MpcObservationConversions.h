@@ -10,6 +10,7 @@
 #include <wolf_msgs/msg/mpc_observation.hpp>
 
 namespace wolf_planner::mpc_observation_conversions {
+// Validate dimensions, finite data, nonnegative model time and the four-contact mode mask before conversion.
 inline bool validMessage(const wolf_msgs::msg::MpcObservation& message,
                          std::size_t stateDimension, std::size_t inputDimension) {
   const auto finite = [](float value) { return std::isfinite(value); };
@@ -30,6 +31,7 @@ inline wolf_msgs::msg::MpcObservation createMessage(const ocs2::SystemObservatio
   return message;
 }
 
+// Caller validates the message with validMessage() before mapping the float32 vectors.
 inline ocs2::SystemObservation readMessage(const wolf_msgs::msg::MpcObservation& message) {
   ocs2::SystemObservation observation;
   observation.time = message.time;

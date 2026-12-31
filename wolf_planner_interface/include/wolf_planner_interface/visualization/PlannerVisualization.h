@@ -13,7 +13,7 @@
 
 namespace wolf_planner {
 
-/** Small ROS 2 view of the local solver, independent of the upstream ROS 1 tools. */
+/** ROS 2 visualization of the local solver policy, feet and contact forces. */
 class PlannerVisualization {
  public:
   PlannerVisualization(const rclcpp::Node::SharedPtr& node, std::shared_ptr<LeggedInterface> robot,
