@@ -1,4 +1,4 @@
-# Numerical environment installation gate
+# Installed numerical environment test
 
 Run this focused gate from the same Jazzy/system environment used to build the
 coherent numerical pair:

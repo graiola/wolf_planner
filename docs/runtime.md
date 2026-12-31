@@ -1,55 +1,19 @@
-# ROS 2 MPC migration and integration
+# Planner runtime configuration and ROS 2 contract
 
-This migration keeps the numerical solver in `wolf_planner`, ports the active
-default/adaptive runtime to ROS 2, and adds the matching controller/WBID contract.
-Build the coordinated repository versions into a Docker image through
-`wolf-setup` or Tactix's existing managed provider build. The planner accompanies
-the controller in the compiled application image and robot launch. A planner-only
-checkout against an older controller is deliberately rejected by the contract
-handshake.
-
-## Source layout
-
-The runtime remains a reusable set of source repositories. The advanced
-[planner.repos](../manifests/planner.repos) manifest places these siblings under
-`src/planner/` when maintainers import it with `vcs import src`:
-
-| Repository | Role in this workspace |
-| --- | --- |
-| `wolf_planner` | All five active planner packages, including the numerical backend |
-| `wolf_controller` | ROS 2 observation publisher, mode service and MPC stream guard |
-| `wolf_controller_core` | Planned support contacts, force-frame correction and control-state response |
-| `wolf_wbid` | Named postural, Cartesian and wrench reference consumption |
-| `wolf_controller_utils` | Existing controller support dependency |
-| `wolf_msgs` | Existing ROS 2 message/service definitions; no separate OCS2 messages |
-| `wolf_estimation` | Existing controller estimation dependency |
-| `wolf-setup` | ROS 2 Jazzy Docker image build; controller and planner compiled together by default |
-
-Normal standalone image construction uses the coordinated WoLF checkout selected
-by `wolf-setup`, including the public robot descriptions. The smaller manifest
-above is for custom builder workspaces and does not include those description
-and simulator dependencies. Tactix C2's `nav2:ugv_ros2` provider
-manifest owns its managed layout: the recursive WoLF checkout lives below
-`source/nav2/wolf`, including the controller, planner and `wolf_descriptions`
-with Vision60. Themis and Humvee retain their own description checkouts below
-`source/nav2/`. C2 source sync stages the selected packages into the single
-`workspaces/providers/nav2/ugv_ros2/src` workspace and rejects duplicate eligible
-packages. That workspace is compiled during the provider image build; the
-runtime receives its installed packages. Vision60 does not require a separate
-source checkout.
-
-Use the C2 manifest for that managed integration. For an existing standalone
-workspace, move or reuse its current checkouts and select the coordinated
-revisions before importing another copy. Normal robot model, numerical and
-hardware dependencies must be available in the workspace or underlay.
+The default and adaptive planner nodes use the embedded numerical solver and
+the coordinated WoLF controller/WBID interfaces. Use the
+[WoLF meta-repository](https://github.com/graiola/wolf) for the immutable
+component graph and [wolf-setup](https://github.com/graiola/wolf-setup) for
+the compiled image. Tactix C2 owns its managed Nav2 image and source lock.
+Do not import a second controller or planner into a managed workspace.
+The controller owns command selection and guarded MPC admission; the planner
+supplies references rather than owning robot actuation.
 
 ## Build and dependency policy
 
-The active packages use ament, C++17, imported CMake targets, ROS 2 pluginlib and
-Python launch files. OCS2's catkin wrappers and ROS 1 transport are not built.
-The inactive ROS 1 perceptive source was removed on 2026-12-02. Its historical
-audit is retained as future requirements; no ROS 1/ANYbotics terrain package is
-installed or discovered.
+The packages use ament, C++17, imported CMake targets, ROS 2 pluginlib and
+Python launch files. The numerical backend is embedded; no external terrain
+mapping or optimal-control ROS package is required.
 
 Follow the root README's `wolf-setup` Docker image build and paired launch.
 Setup provisions the pinned numerical pair, compiles the controller/planner
@@ -70,10 +34,9 @@ normal image build explicitly enables provisioning, with an offline option
 for prepared dependencies. WBID retains its existing optimization backend.
 
 The tested numerical dependency generation is Pinocchio 2.7.0/HPP-FCL 2.4.4.
-ROS distribution selection alone does not select a proven numerical dependency
-set. Jazzy is the supported workspace target. Consult [ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md)
-for current numerical and native ROS results; historical Humble validation is
-not a Jazzy deployment qualification.
+Use the pinned dependency tuple and [numerical build reference](../wolf_planner_mpc/README.md)
+in a ROS 2 Jazzy workspace; the ROS distribution alone does not establish a
+compatible numerical ABI.
 
 The first use of a robot model may compile generated derivative libraries.
 For standalone model use, `model_settings.modelFolderCppAd` in `task.info`
@@ -169,11 +132,8 @@ by resizing an array; the controller can retain arm references separately.
 
 Startup also validates `initialState` and `defaultJointState` against the
 reduced URDF's scalar joint position limits. It rejects non-finite postures,
-invalid limit intervals and values on a different angular branch. The retained
-Spot, A1, Go1 and Aliengo knee postures previously used a positive angle one full
-revolution above the negative, bounded controller coordinate; both task and
-reference files now use the equivalent in-limit angle. Aliengo's four reversed
-hip intervals are ordered as `[-pi, pi]` in this reduced model. That interval
+invalid limit intervals and values on a different angular branch. Task and reference knee postures use the bounded controller coordinate branch.
+The Aliengo example's reduced-model hip intervals are `[-pi, pi]`. That interval
 defines the model's scalar coordinate branch; it is not a certification of
 hardware travel limits. These startup checks do not add joint-limit constraints
 to the SQP problem or replace deployment-specific controller limits.
@@ -192,7 +152,7 @@ to true, disable pose goals, and configure the managed velocity gait.
 | `contact_order` | `[LF, LH, RF, RH]` | Required physical role order of task contacts |
 | `foot_reference_tasks` | `[lf_foot, lh_foot, rf_foot, rh_foot]` | WBID task IDs in that role order |
 | `base_reference_task` | `waist` | WBID base Cartesian task ID |
-| `hard_friction_constraint` | `false` | Preserves the previously shipped soft-friction configuration; `true` explicitly selects hard inequalities |
+| `hard_friction_constraint` | `false` | Selects soft friction constraints by default; `true` selects hard inequalities |
 | `autostart` | `false` | Request guarded MPC mode after readiness |
 | `autostart_delay` | `0.2 s` | Minimum interval after the first usable reference stream |
 | `startup_timeout` | `10.0 s` | Bounds contract, initial-policy/subscriber and mode-acceptance waits |
@@ -233,15 +193,14 @@ prepend `/spot/`. Prefix/task parameters can change the corresponding names.
 
 The planner additionally republishes its relative-time observation on
 `wolf_planner/mpc_observation` for inspection. The complete state/input mapping
-is in [MPC_AUDIT.md](MPC_AUDIT.md).
+is in the [controller observation contract](https://github.com/graiola/wolf_controller/blob/master/docs/mpc_ros2_contract.md#observation).
 
 Twist commands are clamped to the configured displacement/rotation limits;
 there is no second joystick-style scaling. Goals are transformed through TF2
 into the planning frame, then interpreted as XY/yaw targets at nominal height.
 The adaptive planner aligns those targets to its current plane. Malformed gait
 presets are excluded with a diagnostic instead of reaching upstream assertions.
-The ROS 1 virtual-keyboard/RTGUI and twist-mux launch wiring were removed; clients
-can publish these explicit ROS 2 command topics in standalone mode.
+Standalone clients may publish to the explicit ROS 2 command topics.
 
 Managed navigation configures `allow_goal_commands=false` and
 `velocity_gait=trot`. The controller owns velocity arbitration; the planner
@@ -267,8 +226,7 @@ No frame is silently relabeled to `odom` or a robot-name-prefixed frame.
 Cartesian and wrench MPC references use explicit `world` frames. Postural
 references use names and include all twelve MPC leg joints. Planned contacts
 use each expected foot name exactly once; duplicates, missing names and
-unknown names do not update the contact command. The controller's contact
-telemetry now also labels its world positions and forces consistently.
+unknown names do not update the contact command. Controller contact telemetry labels positions and forces in the world frame.
 
 WBID applies the planned support flags before assembling the EXT problem.
 Released contacts have exactly zero force bounds, matching their exclusion
@@ -276,11 +234,10 @@ from floating-base dynamics. EXT stance forces retain the existing friction
 constraints without adopting WPG's configured positive minimum or finite force
 caps. WPG continues using its own bounds and gait-generator contacts.
 
-The `wolf_controller/postural` diagnostic message now contains one entry per
+The `wolf_controller/postural` diagnostic message contains one entry per
 named actuated joint, with every position/velocity/reference/error value mapped
-to that joint's generalized coordinate. For the twelve-joint models it contains
-twelve entries; arms add named entries. Consumers of the old eighteen-entry
-layout must use the message's names. The ROS message definition is unchanged.
+to that joint's generalized coordinate. Consumers use the message names;
+floating-base coordinates are excluded.
 
 Four wrenches, four feet, the base and postural reference form ten WBID channels;
 the planned-contact command is the eleventh required stream. References share
@@ -289,8 +246,7 @@ Per-channel receipt-age and validity guards detect missing/stale accepted data.
 These timestamps describe validated callbacks, not proof that the control thread
 has consumed every task sample: a failed real-time buffer try-lock can retain an
 earlier reference for that update. The guards also do not guarantee that every
-control update consumes one common message generation. An atomic aggregate
-message and explicit consumption deadlines would be a separate transport change.
+control update consumes one common message generation. The transport does not provide an atomic aggregate or consumption-deadline guarantee.
 
 ### Adaptive sensor policy
 
@@ -345,59 +301,20 @@ an old in-flight callback from restoring readiness. Fresh messages alone do not
 restart a faulted planner; the controller must leave ACTIVE before a new session.
 Both `MPC` and direct `EXT` mode requests, including mode-toggle entry, require
 the same ACTIVE posture, complete fresh reference set and controller-thread
-readiness checks. The unguarded legacy EXT entry is removed. Every external
-client must provide the named planned-contact stream and all ten WBID channels.
+readiness checks. Every external client must provide the named planned-contact stream and all
+ten WBID channels.
 
 `use_sim_time` affects ROS timestamps. The receipt watchdogs intentionally use
 wall/steady time, so pausing a simulation long enough expires the stream. The
 observation time still follows accumulated controller update periods. Validate
 pause, clock reset and restart behavior explicitly in the simulator.
 
-## Completion and deployment checks
+## Testing and operating limits
 
-The source migration includes the embedded backend, five active ament packages,
-default/adaptive plugins, launch/configuration/visualization, named controller
-contract, postural/support integration, coordinated manifest and regression
-tests. See [ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md) for the current
-build/runtime checks and [VALIDATION.md](VALIDATION.md) for the historical
-2026-11-24 embedded-SQP receipt.
-
-The native integration gate in
-[tests/ros2_controller](../tests/ros2_controller/README.md) uses the actual
-controller state machine, ROS wrapper and WBID solver with deterministic
-measured inputs. It exercises the normal stand-up path and planned contact
-transitions without a physics plant or hardware interfaces. This is the software
-integration gate; simulated robot behavior and target-machine timing remain the
-deployment gates below. Rebuild the complete coordinated controller chain after
-the lifecycle and process-isolation changes, which change C++ class layouts.
-
-Before merging into a robot deployment branch, run these checks on the intended
-ROS distribution, dependency versions and robot configuration:
-
-- Build the complete controller/planner workspace with the actual robot's
-  existing dependencies, then run its package and numerical tests.
-- In simulation, verify standing and both trot diagonals: planned contacts,
-  measured contacts, swing-foot force, stance constraints and joint-name mapping
-  must agree at each transition. Preserve unrelated arm references if present.
-- Exercise controller pause/restart, ROS clock reset, planner restart, and loss
-  of each reference producer. Drop a channel during swing and verify the actual
-  ANOMALY/stand-down transition, with no stale support constraint accepted.
-- Check goal transforms, namespace overrides, nonzero yaw, translated/sloped
-  terrain, stale adaptive sensors and terrain-estimator startup. Validate the
-  hold-last-plane assumption for the deployment environment.
-- Measure cold code generation, warm solve latency distribution, missed updates,
-  CPU/worker scheduling and controller deadline margin on the target computer.
-  Portable BLASFEO is the default; architecture-specific tuning requires new
-  numerical and timing checks.
-
-The current integration work and evidence are recorded in
-[ROS2_ONLY_VALIDATION.md](ROS2_ONLY_VALIDATION.md). Native tests include actual deferred launch
-events, all four retained configuration branches, and an optional real
-controller/WBID test in `tests/ros2_controller`.
-
-Perceptive terrain planning, arbitrary contact topology, a newer Pinocchio/Coal
-generation and atomic cross-topic policy transport remain separate changes.
-[PERCEPTIVE_MIGRATION.md](PERCEPTIVE_MIGRATION.md) identifies the exact ROS 1
-terrain dependencies, existing planning defects, minimal ROS 2 boundary and
-acceptance gates. The inactive source has been removed; a future perceptive
-planner needs a separate ROS 2 design and acceptance effort.
+See [testing](testing.md) for executable numerical, launch, transport and
+controller/WBID checks. The production integration uses real solver and
+controller software but synthetic measured state; it does not establish
+physical walking, timing, cross-process DDS or hardware readiness. This
+runtime supports the specified four-contact/twelve-leg-joint model; it does
+not provide a map-based perceptive planner or an atomic multi-topic policy
+snapshot.

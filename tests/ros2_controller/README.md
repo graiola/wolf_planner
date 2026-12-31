@@ -79,8 +79,7 @@ case to complete. In the full
 build the same target is available explicitly but excluded from the default
 build.
 
-The solver is explicitly set to qpOASES. The native SDK used during migration did
-not provide the optional `eiQuadProg` solver. See [fixture provenance](fixtures/README.md)
+The test explicitly selects qpOASES. See [fixture provenance](fixtures/README.md)
 for the authentic Spot SRDF, license declaration and numerical parameter source.
 
 ### One coherent numerical ABI
@@ -93,10 +92,8 @@ planner workspace. The installer records source revisions, compatibility
 patches, build configuration and runtime library resolution. Check recursive
 `ldd` output for one intended URDFDOM generation and no unresolved libraries.
 
-The 2026-11-24 historical integration exposed both an incompatible mixed
-URDFDOM environment and unrelated fixture/production memory bugs; their
-individual diagnoses and fixes remain in the dated validation record. That
-old mixed-prefix recipe is not the supported build procedure.
+Do not mix numerical dependencies or URDFDOM headers/libraries from unrelated
+prefixes in this process.
 
 ### Description-owned robot models
 
@@ -121,7 +118,7 @@ Custom models require all three companion paths so a missing input cannot
 silently reuse Spot semantics. Run `adaptive` as well as `default`; the
 receiver-only executable accepts the same model options without a plugin name.
 
-For consolidated Vision60, stage the INFO files from
+For Vision60, stage the INFO files from
 `wolf_planner/config/robots/vision60` beside the actual generated model. Pass
 the resolved controller YAML produced by the common description helper; its
 source `vision60_description/params/vision60_params.ros2.yaml` contains launch
@@ -153,43 +150,3 @@ ROS services and topics use an in-process executor. This is useful in restricted
 environments where cross-process DDS interface enumeration is unavailable, but
 does not establish cross-process discovery or network behavior. Simulation and
 hardware qualification remain separate gates.
-
-## Historical migration validation — 2026-11-24
-
-Current ROS 2 Jazzy results and the managed Vision60 model identity are recorded
-in [ROS2_ONLY_VALIDATION.md](../../docs/ROS2_ONLY_VALIDATION.md). The following
-results belong to the earlier source generation.
-
-The first complete native run on 2026-11-24 passed all three cases against the
-corrected controller/core/WBID candidates and the coherent ROS 2 Humble numerical
-underlay in [the historical validation record](../../docs/VALIDATION.md):
-
-| Case | Result | Elapsed time | Additional evidence |
-| --- | --- | --- | --- |
-| Independent controller/WBID receiver | PASS | 1.44 s | 954 real QP solves before dropout; isolated LF wrench loss with the other nine task streams and contacts still fresh. |
-| Actual default planner + controller/WBID | PASS | 52.12 s | Fresh build-local CppAD generation; 1,388 real QP solves before dropout; 326 zero-swing-force checks. |
-| Actual adaptive planner + controller/WBID | PASS | 4.60 s | Reused that same new generated model cache; 1,449 real QP solves before dropout; 332 zero-swing-force checks. |
-
-The planner pair took 56.72 seconds in CTest. These timings and counters describe
-that run; they are not real-time performance guarantees or fixed expected test
-counts. Both planner cases used the same real stand-up path and exercised changed
-references, both diagonals, and complete planner loss. The measured-state and
-hardware qualification limits in the preceding section apply to every result.
-
-The validation workspace retains the reproducibility record under
-`ros2_validation/controller_gate_validation_manifest.json`: selected build/runtime
-environment, exact configure/build/test commands, source hashes, dependency pins
-and first-run counts. It records GCC 14.2, Eigen 3.4.1, Boost 1.83, HPP-FCL 2.4.4
-and official Pinocchio 2.7 commit
-`0caf0ca4d07e63834cdc420c703993662c59e01b` rebuilt against URDFDOM 6.
-`ros2_validation/controller_gate_unified_ldd.log` records recursive library
-resolution to the new planner and Pinocchio prefixes, only URDFDOM 6, and no
-missing libraries.
-
-The preserved first-run summaries and planner test output are
-`ros2_validation/controller_receiver_first_ctest.log`,
-`ros2_validation/controller_gate_unified_first_ctest.log` and
-`ros2_validation/controller_gate_unified_first_LastTest.log`. The independent
-receiver rerun's detailed output is preserved separately as
-`ros2_validation/controller_receiver_independent_LastTest.log`. These execution
-artifacts live in the validation workspace, outside the source repository.

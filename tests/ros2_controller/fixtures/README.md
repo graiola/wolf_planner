@@ -1,6 +1,6 @@
 # Spot controller fixture provenance
 
-`spot.srdf` is an unmodified copy (renamed only) of
+`spot.srdf` is a byte-preserved fixture from
 `spot_description/robots/spot.srdf.xacro` from
 <https://github.com/graiola/wolf_descriptions/tree/a83f413f959f48c3e9dea913b0d251c56bc91de3>.
 The source blob is `c939cffa5835d816fc477af215ab93d15a362c7a`.

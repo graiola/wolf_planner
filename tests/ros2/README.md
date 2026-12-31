@@ -15,7 +15,7 @@ Both plugin cases verify:
 - Retrying queue-admitted mode requests until controller telemetry confirms EXT.
 - All eleven output channels: four foot poses, four wrenches, waist, named postural state, and named planned contacts.
 - Finite Cartesian and joint values, unit quaternions, world frame headers, fixed vector dimensions, and normalized observation time.
-- Rejection of the legacy malformed 48-element input, stopping reference publication and requesting `WPG`.
+- Rejection of malformed 48-element input, stopping reference publication and requesting `WPG`.
 - Rearming after the synthetic controller leaves `ACTIVE` and receives valid observations again.
 - Stopping when a required reference subscriber disappears.
 
@@ -46,16 +46,6 @@ ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=83 \
 
 If using an independently installed solver prefix, add it and its dependency prefixes to `CMAKE_PREFIX_PATH`, and make its shared libraries available through the normal loader configuration or `LD_LIBRARY_PATH`. A normal sourced colcon install supplies the ROS package index used by pluginlib.
 
-The test writes a copy of the Spot task and a generated-model cache inside its build directory. Each test uses a unique ROS node identity and therefore generates its own model libraries; allow time for cold compilation. CTest serializes the two cases and imposes a 240-second timeout on each case. Normal deployments reuse caches when the model, toolchain, DDS domain and node identity remain the same. Success ends with `NATIVE_ROS2_SMOKE PASS plugin=default` or `plugin=adaptive`, along with reference and mode-request counts. Full output is in `Testing/Temporary/LastTest.log`.
+The test writes a copy of the Spot task and a generated-model cache inside its build directory. Each test uses a unique ROS node identity and therefore generates its own model libraries; allow time for cold compilation. CTest serializes the two cases and imposes a 240-second timeout on each case. Caches are reused only when the model, toolchain, DDS domain and node identity match. Success ends with `NATIVE_ROS2_SMOKE PASS plugin=default` or `plugin=adaptive`, along with reference and mode-request counts. Full output is in `Testing/Temporary/LastTest.log`.
 
-## Historical validation environment (2026-11-24)
-
-The native build used an isolated RoboStack Humble SDK on Linux, with `rclcpp` 16.0.23, `tf2` 0.25.24, GCC 14.2 and CMake 4.4.5. The numerical libraries used Pinocchio 2.7.0, hpp-fcl 2.4.4, Boost 1.83 and Eigen 3.4.1. `wolf_msgs` was generated and built natively with ROSIDL, then both planner plugins and the executable were compiled, linked and installed against that SDK.
-
-On 2026-11-24 these two cases were rebuilt and rerun against the coherent
-URDFDOM 6 underlay described in [the validation record](../../docs/VALIDATION.md).
-Both passed, in 50.44 seconds total including the default case's first-use
-generated models. The actual-controller/WBID gate is documented separately in
-[tests/ros2_controller](../ros2_controller/README.md).
-
-The execution environment denied network-interface enumeration (`getifaddrs: Operation not permitted`), and a separate-process discovery attempt timed out. The successful smoke tests therefore use native in-process DDS delivery. This restriction is recorded as a limitation, not treated as evidence of network discovery.
+The [actual controller/WBID test](../ros2_controller/README.md) is a separate native integration gate. Use the exact Jazzy numerical ABI selected for the build.
