@@ -24,7 +24,4 @@ sensor-equipped model is 49.91 kg; the sensorless model is 48.8 kg. These are
 simulation dynamics, not identified hardware parameters. Arms and additional
 actuated payloads require a reviewed model and control contract.
 
-The settings were moved from `vision60_description/config/planner` without
-changing numerical values or gait schedules. See
-[the consolidation record](../../../../docs/VISION60_CONSOLIDATION.md) for
-model provenance, verification and qualification limits.
+Use the [model and native integration tests](../../../../docs/testing.md) with the actual generated description. See the [Vision60 description and model provenance](https://github.com/graiola/wolf_descriptions/tree/master/vision60_description).

@@ -128,11 +128,11 @@ The fetched revisions are the exact pair declared by the pinned Wolf OCS2 fork:
 
 BLASFEO defaults to the portable `GENERIC` architecture. Set `-DWOLF_PLANNER_MPC_BLASFEO_TARGET=<target>` explicitly for deployment performance benchmarks. Do not assume the build host and deployed robot have the same instruction set. A change of BLASFEO architecture, compiler, dependency version or optimization flags requires repeating the numerical and timing validation.
 
-`WOLF_PLANNER_MPC_CODEGEN_C_COMPILER` is a CMake `FILEPATH` cache option that defaults to `CMAKE_C_COMPILER`. It must be an absolute native GCC-compatible C compiler path available both during the build and at runtime. Set it explicitly for a deployment image if its compiler location differs from the builder. The retained generator now preserves that absolute path as `argv[0]`, so a second compiler on `PATH` cannot redirect GCC’s internal executable lookup. Generated sources are C; installing `g++` on Ubuntu also provides the needed GCC driver.
+`WOLF_PLANNER_MPC_CODEGEN_C_COMPILER` is a CMake `FILEPATH` cache option that defaults to `CMAKE_C_COMPILER`. It must be an absolute native GCC-compatible C compiler path available both during the build and at runtime. Set it explicitly for a deployment image if its compiler location differs from the builder. The generator preserves that absolute path as `argv[0]`, so a second compiler on `PATH` cannot redirect GCC’s internal executable lookup. Generated sources are C; installing `g++` on Ubuntu also provides the needed GCC driver.
 
-The retained CppAD interface generates model libraries with its original `-march=native`, `-mtune=native` and `-ffast-math` defaults. This behavior has not been silently changed by extraction. Generated model caches therefore belong to the runtime host and configuration; regenerate them on the deployed architecture rather than copying a cache from a different development machine. The ordinary Wolf MPC CMake targets do not add these flags.
+The CppAD interface generates model libraries with `-march=native`, `-mtune=native` and `-ffast-math` defaults. Generated model caches therefore belong to the runtime host and configuration; regenerate them on the deployed architecture rather than copying a cache from a different development machine. The ordinary Wolf MPC CMake targets do not add these flags.
 
-The legacy numerical fork uses Pinocchio/HPP-FCL APIs from its original generation. A ROS 2 application migration alone does not prove compatibility with every newer Pinocchio/Coal version. Use a compatible pinned dependency set and run the robot-level verification described in the repository migration document.
+The numerical backend uses the pinned Pinocchio/HPP-FCL API generation. Newer Pinocchio/Coal versions require independent compatibility checks. Use the pinned dependency set and run the [robot-level tests](../docs/testing.md).
 
 The planner and controller must also agree on the URDFDOM **binary interface**
 when loaded into one process. A prebuilt Pinocchio library from a Python-wheel
@@ -145,9 +145,7 @@ those parser libraries and headers in a shared process.
 Use the source-owned installer above when constructing the supported image.
 It builds both libraries against the already selected system dependencies,
 records the actual link closure, and supplies the same prefix to every
-consumer. The prior Humble experiment and its deliberately isolated dependency
-selection remain documented in [the historical validation record](../docs/VALIDATION.md).
-They are not the current installation recipe.
+consumer.
 
 The installer applies two recorded build/header compatibility patches in separate
 prepared source trees; verified upstream Git checkouts stay untouched:
@@ -192,17 +190,4 @@ These are numerical smoke/regression gates; they do not establish robot stabilit
 
 OCS2 is BSD-3-Clause. The copied CppAD tree includes its EPL-2.0 terms and alternative-license notice; CppADCodeGen includes EPL-1.0 and its alternative-license notice. HPIPM and BLASFEO have their own BSD terms. Original headers and complete notices are retained and installed. Do not label the complete dependency set as exclusively BSD.
 
-## Historical verified configurations (2026-11-24)
-
-- Numerical-only: GCC 14.2, CMake 4.4.5, Eigen 3.4.1, Boost 1.90.0, the pinned QP backend with `GENERIC` BLASFEO. Configure/build and numerical regression passed.
-- Historical full numerical/robotics gate, before patch 0003: GCC 14.2, Eigen 3.4.1, Boost 1.83.0, Pinocchio 2.7.0, HPP-FCL 2.4.4, URDFDOM 3 and urdfdom_headers 1.1.2. Both numerical and Go1 dynamics regressions passed in that separate numerical environment. This is not evidence for mixing its URDF parser with the newer controller SDK.
-- Historical coherent numerical/robotics gate, including patch 0003: unmodified official Pinocchio 2.7.0 rebuilt with the same Eigen/Boost/HPP-FCL versions and the controller SDK's URDFDOM 6.0.2/headers 3.0.1. Fresh Release build/install passed; **2/2** numerical/robotics tests passed in **14.17 seconds**. The robotics test includes original-file full/reduced sphere distances, nonzero locked and active coordinates, named-link expansion and the index-pair constructor. Runtime dependency inspection and the four-URDF parser/model probe also passed.
-- Historical installed consumption gate, before patch 0003: separate CMake consumers found the installed package, linked `wolf_planner_mpc::mpc` and passed the numerical/Go1 tests using only installed includes/exports. Export files contained no checkout or original build paths.
-- Historical ament packaging gate, before patch 0003: actual ament-mode configure/build/install passed with the ROS 2 Humble SDK (ament_cmake 1.3.15). A separate installed ament consumer resolved all three exported targets, linked and ran symbols from both numerical libraries, and found the package through the sourced ament resource index. Ament exports register `HAS_LIBRARY_TARGET` for the standard ROS runtime library-path hook.
-- Snapshot verification: 854 copied files with preserved original hashes and three recorded patches. Reverse/replay of the ordered patch series reproduces all three modified files and their original/final hashes. SQP/HPIPM algorithms remain unchanged; the derivative implementation has the documented memory-safety correction.
-
-The local full-build test environment used cmeel wheels. Their Octomap 1.10 library aliases were shipped as separate, identical files; HPP-FCL and its CMake dependencies loaded both names, causing duplicate static destructors. Converting those verified-identical aliases to ordinary symlinks in the temporary dependency environment resolved the error. This was an environment packaging fix, not a production MPC workaround or numerical source change.
-
-The local RoboStack SDK deliberately suppresses ament library-path environment hooks. The ament consumer's runtime check therefore supplied its isolated library prefixes explicitly; package indexing and target exports were verified through the actual generated ament files. This SDK behavior does not remove the package's standard ament hook registration.
-
-The current ROS 2-only work and fresh checks are recorded in [ROS2_ONLY_VALIDATION.md](../docs/ROS2_ONLY_VALIDATION.md). These historical results cover this package. ROS 2 executor/topic/lifecycle behavior, whole-body-controller integration, live robot stability and real-time deadline compliance require their own integration tests. Pinocchio/Coal versions beyond the tested configuration have not been certified by these checks.
+See the [planner testing reference](../docs/testing.md) for executable numerical and native ROS 2 gates. Dependency changes require their own compatible build, model and timing checks.
