@@ -215,7 +215,7 @@ R
 
 spot_kinova
 {
-  toolPositionWeight  1800.0
+  toolPositionWeight  6000.0
 }
 
 frictionConeSoftConstraint
