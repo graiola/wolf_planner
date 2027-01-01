@@ -239,6 +239,13 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
     }
     tool->clear();
     tool->preSolverRun(0.0, 0.2, state, *manager);
+
+    auto& armLimits = problem.softConstraintPtr->get("armJointBounds");
+    vector_t nearLimit = input;
+    nearLimit[movingJoint] = 0.6;
+    const auto nearBound = armLimits.getQuadraticApproximation(0.0, state, nearLimit, targets, precomputation);
+    require(nearBound.dfdu[movingJoint] > 1.0 && nearBound.dfduu(movingJoint, movingJoint) > 10.0,
+            "The SQP input cost does not act against the arm speed limit");
   }
   auto settings = model.sqpSettings();
   settings.threadPriority = 0;

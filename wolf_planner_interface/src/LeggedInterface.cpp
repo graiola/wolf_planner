@@ -77,7 +77,7 @@ void validateJointPositions(const pinocchio::Model& model, const vector_t& posit
   }
 }
 
-std::unique_ptr<StateInputConstraint> spotKinovaArmBounds(const pinocchio::Model& model,
+std::unique_ptr<StateInputCost> spotKinovaArmLimitCost(const pinocchio::Model& model,
                                                           const CentroidalModelInfo& info) {
   matrix_t C = matrix_t::Zero(12, info.stateDim);
   matrix_t D = matrix_t::Zero(12, info.inputDim);
@@ -101,11 +101,12 @@ std::unique_ptr<StateInputConstraint> spotKinovaArmBounds(const pinocchio::Model
     D(row, inputIndex) = -1.0;
     e[row++] = velocity;
   }
-  // The SQP barrier is also used for contact forces. Scale the much smaller
-  // arm residuals so its relaxation width does not swallow the reserve.
-  constexpr double residualScale = 80.0;
-  return std::make_unique<LinearStateInputConstraint>(
-      residualScale * e.head(row), residualScale * C.topRows(row), residualScale * D.topRows(row));
+  // The embedded SQP includes soft state-input costs in the subproblem.
+  // Reserve margin inside the URDF speed limits and independently reject
+  // any horizon that violates the original actuator limits.
+  auto bounds = std::make_unique<LinearStateInputConstraint>(e.head(row), C.topRows(row), D.topRows(row));
+  auto penalty = std::make_unique<RelaxedBarrierPenalty>(RelaxedBarrierPenalty::Config{0.05, 0.025});
+  return std::make_unique<StateInputSoftConstraint>(std::move(bounds), std::move(penalty));
 }
 
 void useConservativeCollisionBoxes(pinocchio::GeometryModel& model) {
@@ -208,8 +209,8 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
   // Cost terms
   problemPtr_->costPtr->add("baseTrackingCost", getBaseTrackingCost(taskFile, centroidalModelInfo_, verbose));
   if (spotKinovaModel_) {
-    problemPtr_->inequalityConstraintPtr->add("armJointBounds",
-        spotKinovaArmBounds(pinocchioInterfacePtr_->getModel(), centroidalModelInfo_));
+    problemPtr_->softConstraintPtr->add("armJointBounds",
+        spotKinovaArmLimitCost(pinocchioInterfacePtr_->getModel(), centroidalModelInfo_));
     double toolWeight;
     loadData::loadCppDataType(taskFile, "spot_kinova.toolPositionWeight", toolWeight);
     toolKinematics_ = getEeKinematicsPtr({spotKinovaTool}, "kinova_tool");
