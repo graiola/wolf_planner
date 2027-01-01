@@ -5,6 +5,7 @@
 #include <wolf_planner_interface/LeggedInterface.h>
 #include <wolf_planner_interface/SafetyChecker.h>
 #include <wolf_planner_interface/SpotKinovaModel.h>
+#include <wolf_planner_interface/cost/ToolPositionCost.h>
 #include <wolf_planner_adaptive/AdaptivePlannerRobotInterface.h>
 #include <wolf_planner_adaptive/AdaptivePlannerReferenceManager.h>
 #include <wolf_planner_adaptive/AdaptivePlannerPreComputation.h>
@@ -216,7 +217,29 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
   auto manager = model.getLeggedReferenceManagerPtr();
   vector_t target = state;
   if (movingJoint >= 0) target[movingJoint] += 0.05;
-  manager->setTargetTrajectories(TargetTrajectories({0.0, 0.2}, {state, target}, {input, input}));
+  const TargetTrajectories targets({0.0, 0.2}, {state, target}, {input, input});
+  manager->setTargetTrajectories(targets);
+  if (auto tool = model.getToolReference()) {
+    const auto& cost = problem.stateCostPtr->get<wolf_planner::ToolPositionCost>("toolPositionTracking");
+    for (const bool baseRelative : {true, false}) {
+      tool->setTarget({Eigen::Vector3d(0.58, -0.007, 0.64), baseRelative});
+      tool->preSolverRun(0.0, 0.2, state, *manager);
+      const auto derivative = cost.getQuadraticApproximation(0.0, state, targets, precomputation);
+      for (Eigen::Index index = 0; index < state.size(); ++index) {
+        vector_t plus = state, minus = state;
+        plus[index] += epsilon;
+        minus[index] -= epsilon;
+        const double finiteDifference = (cost.getValue(0.0, plus, targets, precomputation) -
+            cost.getValue(0.0, minus, targets, precomputation)) / (2.0 * epsilon);
+        require(std::abs(finiteDifference - derivative.dfdx[index]) < 1e-5,
+                "Tool tracking gradient disagrees with finite differences");
+      }
+      require((derivative.dfdx.segment<6>(6).norm() < 1e-10) == baseRelative,
+              "A base-relative tool command must not drive the floating-base pose");
+    }
+    tool->clear();
+    tool->preSolverRun(0.0, 0.2, state, *manager);
+  }
   auto settings = model.sqpSettings();
   settings.threadPriority = 0;
   settings.printSolverStatistics = false;

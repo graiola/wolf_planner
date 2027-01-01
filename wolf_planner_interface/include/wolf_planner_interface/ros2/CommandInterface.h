@@ -31,7 +31,7 @@ class CommandInterface final : public ocs2::SolverSynchronizedModule {
                    std::shared_ptr<ocs2::legged_robot::GaitSchedule> gaitSchedule,
                    const std::string& referenceFile, const std::string& gaitFile,
                    const std::string& topicPrefix, const std::string& worldFrame,
-                   std::size_t jointCount, double horizon);
+                   std::size_t jointCount, double horizon, std::size_t armJointCount = 0);
 
   void setObservation(const ocs2::SystemObservation& observation);
   /** Called while the MPC worker is stopped, before starting a new time epoch. */
@@ -70,6 +70,7 @@ class CommandInterface final : public ocs2::SolverSynchronizedModule {
   double displacementVelocity_ = 0;
   double rotationVelocity_ = 0;
   double commandTimeout_;
+  const std::size_t armJointCount_;
   ocs2::vector_t defaultJoints_;
   ocs2::ModeSchedule initialModeSchedule_;
   ocs2::legged_robot::ModeSequenceTemplate initialGait_{{0.0, 1.0}, {15}};

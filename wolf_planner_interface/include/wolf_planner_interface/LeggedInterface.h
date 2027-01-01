@@ -42,6 +42,7 @@ class LeggedInterface : public RobotInterface {
   bool usesSpotKinovaModel() const { return spotKinovaModel_; }
   std::shared_ptr<ToolPositionReference> getToolReference() const { return toolReference_; }
   bool setToolTarget(const vector_t& measuredState, const Eigen::Vector3d& position, bool baseRelative);
+  bool holdMeasuredToolPosition(const vector_t& measuredState);
   /** Isolate concurrent ROS instances before constructing generated models. */
   void setModelCacheNamespace(const std::string& instance, const std::string& cacheRoot = "");
   const mpc::Settings& mpcSettings() const { return mpcSettings_; }

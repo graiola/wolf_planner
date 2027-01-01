@@ -139,7 +139,8 @@ void validateSpotKinovaPolicy(ocs2::PinocchioInterface& interface, const ocs2::C
       const double speed = velocities.back()[joint.idx_v()];
       if (position < model.lowerPositionLimit[joint.idx_q()] || position > model.upperPositionLimit[joint.idx_q()] ||
           std::abs(speed) > model.velocityLimit[joint.idx_v()]) {
-        throw std::invalid_argument(std::string("Spot+Kinova policy exceeds a position or speed limit for ") + name);
+        throw std::invalid_argument(std::string("Spot+Kinova policy exceeds a position or speed limit for ") + name +
+                                    " (position " + std::to_string(position) + ", velocity " + std::to_string(speed) + ")");
       }
     }
   }

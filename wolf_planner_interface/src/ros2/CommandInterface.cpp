@@ -63,16 +63,16 @@ CommandInterface::CommandInterface(const rclcpp::Node::SharedPtr& node,
     std::shared_ptr<ocs2::legged_robot::GaitSchedule> gaitSchedule,
     const std::string& referenceFile, const std::string& gaitFile,
     const std::string& topicPrefix, const std::string& worldFrame,
-    std::size_t jointCount, double horizon)
+    std::size_t jointCount, double horizon, std::size_t armJointCount)
     : node_(node), referenceManager_(std::move(referenceManager)), gaitSchedule_(std::move(gaitSchedule)),
       transformBuffer_(node->get_clock()), transformListener_(transformBuffer_), worldFrame_(worldFrame),
       horizon_(horizon), commandTimeout_(parameter(node, "command_timeout", 0.5)),
-      defaultJoints_(ocs2::vector_t::Zero(jointCount)) {
+      armJointCount_(armJointCount), defaultJoints_(ocs2::vector_t::Zero(jointCount)) {
   ocs2::loadData::loadCppDataType(referenceFile, "comHeight", comHeight_);
   ocs2::loadData::loadCppDataType(referenceFile, "targetDisplacementVelocity", displacementVelocity_);
   ocs2::loadData::loadCppDataType(referenceFile, "targetRotationVelocity", rotationVelocity_);
   ocs2::loadData::loadEigenMatrix(referenceFile, "defaultJointState", defaultJoints_);
-  if (!std::isfinite(comHeight_) || comHeight_ <= 0 || !defaultJoints_.allFinite() ||
+  if (armJointCount_ > jointCount || !std::isfinite(comHeight_) || comHeight_ <= 0 || !defaultJoints_.allFinite() ||
       !std::isfinite(displacementVelocity_) || displacementVelocity_ <= 0 ||
       !std::isfinite(rotationVelocity_) || rotationVelocity_ <= 0 ||
       !std::isfinite(horizon_) || horizon_ <= 0 || !std::isfinite(commandTimeout_) || commandTimeout_ <= 0) {
@@ -144,6 +144,9 @@ void CommandInterface::setObservation(const ocs2::SystemObservation& observation
 void CommandInterface::reset(const ocs2::SystemObservation& observation) {
   std::lock_guard<std::mutex> lock(mutex_);
   observation_ = observation;
+  if (armJointCount_ > 0) {
+    defaultJoints_.head(armJointCount_) = observation.state.segment(12, armJointCount_);
+  }
   enabled_ = true;
   velocityActive_ = false;
   pendingGait_.reset();

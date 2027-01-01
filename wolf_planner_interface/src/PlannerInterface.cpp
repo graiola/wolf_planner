@@ -8,6 +8,7 @@
 #include <ocs2_centroidal_model/ModelHelperFunctions.h>
 #include <ocs2_robotic_tools/common/RotationTransforms.h>
 #include <ocs2_robotic_tools/common/RotationDerivativesTransforms.h>
+#include <ocs2_core/misc/LinearInterpolation.h>
 #include <ocs2_core/thread_support/SetThreadPriority.h>
 #include "wolf_planner_interface/PlannerInterface.h"
 #include "wolf_planner_interface/ContactMode.h"
@@ -54,7 +55,8 @@ bool PlannerInterface::setup(const rclcpp::Node::SharedPtr& node, const std::str
   commands_ = std::make_shared<CommandInterface>(node, leggedInterface_->getReferenceManagerPtr(),
       leggedInterface_->getLeggedReferenceManagerPtr()->getGaitSchedule(), referenceFile,
       parameter(node, "gait_file", std::string{}), topicPrefix_, worldFrame_, info.actuatedDofNum,
-      leggedInterface_->mpcSettings().timeHorizon_);
+      leggedInterface_->mpcSettings().timeHorizon_,
+      leggedInterface_->usesSpotKinovaModel() ? spotKinovaArmJoints.size() : 0);
   mpc_->getSolverPtr()->setReferenceManager(leggedInterface_->getReferenceManagerPtr());
   mpc_->getSolverPtr()->addSynchronizedModule(commands_);
   if (auto tool = leggedInterface_->getToolReference()) {
@@ -250,6 +252,18 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
     mpcDesBaseAngularVelocity_ = getGlobalAngularVelocityFromEulerAnglesZyxDerivatives(angles, angleRates);
     mpcDesJointPositions_ = configuration.tail(info.actuatedDofNum);
     mpcDesJointVelocities_ = velocity.tail(info.actuatedDofNum);
+    if (leggedInterface_->usesSpotKinovaModel()) {
+      // The short arm lookahead gives the WBC a position error to track even
+      // when a freshly solved policy starts from the measured joint state.
+      // Keep base and support commands at the current observation time.
+      constexpr double armLookahead = 0.10;
+      constexpr auto armJoints = spotKinovaArmJoints.size();
+      const double referenceTime = std::min(observation.time + armLookahead, policy.timeTrajectory_.back());
+      const auto armState = LinearInterpolation::interpolate(referenceTime, policy.timeTrajectory_, policy.stateTrajectory_);
+      const auto armInput = LinearInterpolation::interpolate(referenceTime, policy.timeTrajectory_, policy.inputTrajectory_);
+      mpcDesJointPositions_.head<armJoints>() = armState.segment<armJoints>(12);
+      mpcDesJointVelocities_.head<armJoints>() = armInput.segment<armJoints>(12);
+    }
     for (std::size_t index = 0; index < 4; ++index) {
       mpcDesContactForces_[index] = centroidal_model::getContactForces(optimizedInput, index, info);
     }

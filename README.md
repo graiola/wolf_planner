@@ -23,8 +23,8 @@ generation.
 
 The managed distribution supplies Spot, Go1 and Vision60 descriptions. The
 planner also contains reduced-model configuration examples for A1 and Aliengo;
-these are not complete robot deployments. The transport requires four point
-contacts and twelve actuated leg joints. The adaptive plugin uses a plane
+these are model examples. The legacy transport uses four point contacts and
+twelve actuated leg joints. The adaptive plugin uses a plane
 estimate and contact/odometry data; it does not consume an elevation-map
 perception pipeline.
 
@@ -90,9 +90,40 @@ action after readiness:
 ```
 
 Planner file overrides use the `planner_` prefix in the controller entry point,
-for example `planner_task_file` and `planner_params_file`. A robot with a modified
-model or extra actuators needs matching model-specific tuning; the
-current planner transport supports twelve leg joints and four point contacts.
+for example `planner_task_file` and `planner_params_file`.
+
+## Spot + Kinova review profile
+
+The paired simulation launcher exposes the coupled candidate with
+`arm_name:=kinova mpc_contract_profile:=spot_kinova_v1`. Select either
+`planner_type:=default` or `planner_type:=adaptive`. The usual stand-up
+action is required before the controller accepts the `LOCO_MANIPULATION`
+mode request and reports `EXT`. This profile is undergoing simulation
+qualification.
+
+The version 3 observation and policy topics are under
+`wolf_controller/loco_manipulation/`. The solver state contains six
+mass-normalized momentum coordinates, the floating-base pose and
+16 actuator positions. The solver input contains four three-axis foot
+forces and 16 actuator velocities. The contract lists the four Kinova
+joints first, followed by leg joints in LF, LH, RF, RH order.
+The controller consumes the complete versioned reference for the current
+epoch in one update.
+
+Publish a stamped `geometry_msgs/msg/PointStamped` to
+`wolf_planner/tool_target` while coupled control is active. The target uses
+either `base_link` or the configured planning frame and must lie within
+100 mm of the measured tool. A base-relative target leaves the base pose
+free to follow its locomotion reference. Call
+`wolf_planner/cancel_tool_target` to hold the tool at its measured
+base-relative position. A later target needs a new timestamp.
+
+The centroidal model changes with arm configuration and includes arm
+momentum. The MPC uses conservative collision envelopes and verifies
+the sampled policy against the physical arm bounds and inverse-dynamics
+effort. WBID evaluates collision safety with the physical meshes.
+`WOLF_MPC_PROFILE_TIMING=1` records median, p95, p99, maximum wall time and
+missed update periods.
 
 ## Vision60 and Tactix
 

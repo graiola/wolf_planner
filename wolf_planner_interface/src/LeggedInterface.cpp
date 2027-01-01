@@ -94,12 +94,18 @@ std::unique_ptr<StateInputConstraint> spotKinovaArmBounds(const pinocchio::Model
       C(row, stateIndex) = -1.0;
       e[row++] = model.upperPositionLimit[q];
     }
+    // Keep an interior velocity reserve before the physical policy check.
+    const double velocity = 0.75 * model.velocityLimit[joint.idx_v()];
     D(row, inputIndex) = 1.0;
-    e[row++] = model.velocityLimit[joint.idx_v()];
+    e[row++] = velocity;
     D(row, inputIndex) = -1.0;
-    e[row++] = model.velocityLimit[joint.idx_v()];
+    e[row++] = velocity;
   }
-  return std::make_unique<LinearStateInputConstraint>(e.head(row), C.topRows(row), D.topRows(row));
+  // The SQP barrier is also used for contact forces. Scale the much smaller
+  // arm residuals so its relaxation width does not swallow the reserve.
+  constexpr double residualScale = 80.0;
+  return std::make_unique<LinearStateInputConstraint>(
+      residualScale * e.head(row), residualScale * C.topRows(row), residualScale * D.topRows(row));
 }
 
 void useConservativeCollisionBoxes(pinocchio::GeometryModel& model) {
@@ -236,6 +242,10 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
 
   // Self-collision avoidance constraint
   problemPtr_->stateSoftConstraintPtr->add("selfCollision", getSelfCollisionConstraint(*pinocchioInterfacePtr_, urdfFile, taskFile, "selfCollision", verbose));
+  if (spotKinovaModel_) {
+    problemPtr_->stateSoftConstraintPtr->add("armSelfCollision",
+        getSelfCollisionConstraint(*pinocchioInterfacePtr_, urdfFile, taskFile, "armSelfCollision", verbose));
+  }
 
   setupPreComputation(taskFile, urdfFile, referenceFile, verbose);
 
@@ -258,6 +268,18 @@ bool LeggedInterface::setToolTarget(const vector_t& measuredState, const Eigen::
   const double travel = (worldPosition - toolKinematics_->getPosition(measuredState).front()).norm();
   if (!std::isfinite(travel) || travel > 0.10) return false;
   toolReference_->setTarget({position, baseRelative});
+  return true;
+}
+
+bool LeggedInterface::holdMeasuredToolPosition(const vector_t& measuredState) {
+  if (!toolReference_ || measuredState.size() != centroidalModelInfo_.stateDim || !measuredState.allFinite()) {
+    return false;
+  }
+  vector_t baseRelativeState = measuredState;
+  baseRelativeState.segment<6>(6).setZero();
+  const Eigen::Vector3d position = toolKinematics_->getPosition(baseRelativeState).front();
+  if (!position.allFinite()) return false;
+  toolReference_->setTarget({position, true});
   return true;
 }
 
@@ -543,16 +565,17 @@ std::unique_ptr<StateCost> LeggedInterface::getSelfCollisionConstraint(const Pin
   loadData::loadStdVectorOfPair(taskFile, prefix + ".collisionObjectPairs", collisionObjectPairs, verbose);
   loadData::loadStdVectorOfPair(taskFile, prefix + ".collisionLinkPairs", collisionLinkPairs, verbose);
 
-  geometryInterfacePtr_ = std::make_unique<PinocchioGeometryInterface>(pinocchioInterface, urdfFile, collisionLinkPairs, collisionObjectPairs);
-  if (spotKinovaModel_) useConservativeCollisionBoxes(geometryInterfacePtr_->getGeometryModel());
+  auto geometry = std::make_unique<PinocchioGeometryInterface>(pinocchioInterface, urdfFile, collisionLinkPairs, collisionObjectPairs);
+  if (spotKinovaModel_) useConservativeCollisionBoxes(geometry->getGeometryModel());
   if (verbose) {
     std::cerr << " #### =============================================================================\n";
-    const size_t numCollisionPairs = geometryInterfacePtr_->getNumCollisionPairs();
+    const size_t numCollisionPairs = geometry->getNumCollisionPairs();
     std::cerr << "SelfCollision: Testing for " << numCollisionPairs << " collision pairs\n";
   }
 
   std::unique_ptr<StateConstraint> constraint = std::make_unique<LeggedSelfCollisionConstraint>(
-      CentroidalModelPinocchioMapping(centroidalModelInfo_), *geometryInterfacePtr_, minimumDistance);
+      CentroidalModelPinocchioMapping(centroidalModelInfo_), *geometry, minimumDistance);
+  if (prefix == "selfCollision") geometryInterfacePtr_ = std::move(geometry);
 
   auto penalty = std::make_unique<RelaxedBarrierPenalty>(RelaxedBarrierPenalty::Config{mu, delta});
 

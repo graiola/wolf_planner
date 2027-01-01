@@ -90,12 +90,25 @@ bool WolfPlannerRos::init() {
           if (currentMode_ != "EXT" || faulted_ || !policyReady_) return;
           const bool baseRelative = message.header.frame_id == "base_link";
           if (!baseRelative && message.header.frame_id != planner_->getWorldFrame()) return;
-          const auto age = (node_->now() - rclcpp::Time(message.header.stamp, node_->get_clock()->get_clock_type())).seconds();
-          if (age < 0.0 || age > observationTimeout_) return;
+          if (message.header.stamp.sec < 0 || message.header.stamp.nanosec >= 1'000'000'000u) return;
+          const rclcpp::Time stamp(message.header.stamp, node_->get_clock()->get_clock_type());
+          const auto age = (node_->now() - stamp).seconds();
+          if (stamp.nanoseconds() <= lastToolCommandNs_ || age < 0.0 || age > observationTimeout_) return;
           const Eigen::Vector3d target(message.point.x, message.point.y, message.point.z);
           if (!planner_->getLeggedInterface()->setToolTarget(coupledMeasuredState_, target, baseRelative)) {
             RCLCPP_WARN(node_->get_logger(), "Rejected coupled tool target outside the bounded measured workspace");
+            return;
           }
+          lastToolCommandNs_ = stamp.nanoseconds();
+        });
+    coupledToolCancel_ = node_->create_service<std_srvs::srv::Trigger>(
+        topicPrefix + "/cancel_tool_target",
+        [this](const std_srvs::srv::Trigger::Request::SharedPtr,
+               std_srvs::srv::Trigger::Response::SharedPtr response) {
+          response->success = currentMode_ == "EXT" && !faulted_ && policyReady_ &&
+                              planner_->getLeggedInterface()->holdMeasuredToolPosition(coupledMeasuredState_);
+          response->message = response->success ? "Holding measured tool position" : "No active coupled policy";
+          if (response->success) lastToolCommandNs_ = node_->now().nanoseconds();
         });
   } else {
     for (std::size_t index = 0; index < tasks.size(); ++index) {
@@ -124,6 +137,9 @@ bool WolfPlannerRos::init() {
 
 void WolfPlannerRos::controllerStateCallback(const wolf_msgs::msg::ControllerState::ConstSharedPtr& message) {
   lastControllerState_ = std::chrono::steady_clock::now();
+  if (coupledProfile_ && currentMode_ == "EXT" && message->current_mode != "EXT") {
+    planner_->getLeggedInterface()->holdMeasuredToolPosition(coupledMeasuredState_);
+  }
   currentMode_ = message->current_mode;
   const bool active = message->current_state == "ACTIVE";
   if (active && !controllerRunning_) {
@@ -139,6 +155,7 @@ void WolfPlannerRos::controllerStateCallback(const wolf_msgs::msg::ControllerSta
     contractValidated_ = false; contractPending_ = false;
     coupledEpoch_ = 0;
     coupledSequence_ = 0;
+    lastToolCommandNs_ = 0;
     coupledMeasuredState_.resize(0);
   }
   controllerRunning_ = active;
@@ -179,6 +196,10 @@ void WolfPlannerRos::checkControllerContract() {
 
 void WolfPlannerRos::coupledObservationCallback(const CoupledObservation& message) {
   if (!controllerRunning_ || faulted_ || !contractValidated_) return;
+  if (message.header.stamp.sec < 0 || message.header.stamp.nanosec >= 1'000'000'000u) {
+    fault("Invalid coupled MPC observation timestamp");
+    return;
+  }
   if (rclcpp::Time(message.header.stamp).nanoseconds() < activatedStampNs_) return;
   if (message.version != CoupledObservation::VERSION || message.profile != CoupledObservation::PROFILE ||
       message.header.frame_id != planner_->getWorldFrame() || message.epoch == 0) {

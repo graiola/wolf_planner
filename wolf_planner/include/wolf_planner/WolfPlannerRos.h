@@ -17,6 +17,7 @@
 #include <wolf_msgs/msg/loco_manipulation_observation.hpp>
 #include <wolf_msgs/msg/loco_manipulation_policy.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
+#include <std_srvs/srv/trigger.hpp>
 #include "wolf_planner_interface/PlannerInterface.h"
 
 namespace wolf_planner {
@@ -49,6 +50,8 @@ class WolfPlannerRos {
   rclcpp::Subscription<wolf_msgs::msg::LocoManipulationObservation>::SharedPtr coupledObservationSubscription_;
   rclcpp::Publisher<wolf_msgs::msg::LocoManipulationPolicy>::SharedPtr coupledPolicyPublisher_;
   rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr coupledToolTarget_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr coupledToolCancel_;
+  std::int64_t lastToolCommandNs_ = 0;
   std_msgs::msg::Header coupledObservationHeader_;
   ocs2::vector_t coupledMeasuredState_;
   std::uint64_t coupledEpoch_{0};

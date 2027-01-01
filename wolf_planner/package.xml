@@ -11,6 +11,7 @@
   <depend>rclcpp</depend>
   <depend>pluginlib</depend>
   <depend>geometry_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>wolf_msgs</depend>
   <depend>wolf_planner_interface</depend>
   <exec_depend>wolf_planner_default</exec_depend>

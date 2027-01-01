@@ -153,10 +153,10 @@ Q
   (11,11) 300.0    ; theta_base_x
 
   ;; Kinova arm joint positions
-  (12,12) 5.0 ; kinova_joint_1
-  (13,13) 8.0 ; kinova_joint_2
-  (14,14) 8.0 ; kinova_joint_3
-  (15,15) 3.0 ; kinova_joint_4
+  (12,12) 10.0 ; kinova_joint_1
+  (13,13) 15.0 ; kinova_joint_2
+  (14,14) 15.0 ; kinova_joint_3
+  (15,15)  6.0 ; kinova_joint_4
 
   ;; Leg Joint Positions: [LF, LH, RF, RH] ;;
   (16,16) 5.0     ; lf_haa_joint
@@ -207,15 +207,15 @@ R
   (23,23) 5000.0    ; z
 
   ;; Kinova joint velocities
-  (24,24) 500.0 ; kinova_joint_1
-  (25,25) 500.0 ; kinova_joint_2
-  (26,26) 500.0 ; kinova_joint_3
-  (27,27) 500.0 ; kinova_joint_4
+  (24,24) 1500.0 ; kinova_joint_1
+  (25,25) 1500.0 ; kinova_joint_2
+  (26,26) 1500.0 ; kinova_joint_3
+  (27,27) 1500.0 ; kinova_joint_4
 }
 
 spot_kinova
 {
-  toolPositionWeight  150.0
+  toolPositionWeight  1800.0
 }
 
 frictionConeSoftConstraint
@@ -245,14 +245,6 @@ selfCollision
     [5] "lh_foot, rh_foot"
     [6] "lf_foot, lh_foot"
     [7] "rf_foot, rh_foot"
-    [8] "kinova_link_3, base_link"
-    [9] "kinova_link_4, base_link"
-    [10] "kinova_link_finger_1, base_link"
-    [11] "kinova_link_finger_2, base_link"
-    [12] "kinova_link_3, lf_upperleg"
-    [13] "kinova_link_3, rf_upperleg"
-    [14] "kinova_link_4, lf_upperleg"
-    [15] "kinova_link_4, rf_upperleg"
   }
 
   minimumDistance  0.05
@@ -260,4 +252,25 @@ selfCollision
   ; relaxed log barrier parameters
   mu      1e-2
   delta   1e-3
+}
+
+armSelfCollision
+{
+  collisionObjectPairs
+  {
+  }
+  collisionLinkPairs
+  {
+    [0] "kinova_link_3, base_link"
+    [1] "kinova_link_4, base_link"
+    [2] "kinova_link_finger_1, base_link"
+    [3] "kinova_link_finger_2, base_link"
+    [4] "kinova_link_3, lf_upperleg"
+    [5] "kinova_link_3, rf_upperleg"
+    [6] "kinova_link_4, lf_upperleg"
+    [7] "kinova_link_4, rf_upperleg"
+  }
+  minimumDistance 0.01
+  mu              0.01
+  delta           0.015
 }

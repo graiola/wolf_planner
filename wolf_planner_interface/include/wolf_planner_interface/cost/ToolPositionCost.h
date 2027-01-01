@@ -8,7 +8,6 @@
 
 #include <ocs2_core/cost/StateCost.h>
 #include <ocs2_oc/synchronized_module/SolverSynchronizedModule.h>
-#include <ocs2_robotic_tools/common/RotationTransforms.h>
 #include <ocs2_robotic_tools/end_effector/EndEffectorKinematics.h>
 
 namespace wolf_planner {
@@ -52,13 +51,14 @@ class ToolPositionCost final : public ocs2::StateCost {
 
   ocs2::scalar_t getValue(ocs2::scalar_t time, const ocs2::vector_t& state,
                           const ocs2::TargetTrajectories& targets, const ocs2::PreComputation&) const override {
-    return 0.5 * weight_ * (tool_->getPosition(state).front() - desiredPosition(time, targets)).squaredNorm();
+    return 0.5 * weight_ * (tool_->getPosition(evaluationState(state)).front() - desiredPosition(time, targets)).squaredNorm();
   }
 
   ocs2::ScalarFunctionQuadraticApproximation getQuadraticApproximation(
       ocs2::scalar_t time, const ocs2::vector_t& state, const ocs2::TargetTrajectories& targets,
       const ocs2::PreComputation&) const override {
-    const auto linear = tool_->getPositionLinearApproximation(state).front();
+    auto linear = tool_->getPositionLinearApproximation(evaluationState(state)).front();
+    if (baseRelative()) linear.dfdx.middleCols<6>(6).setZero();
     const Eigen::Vector3d error = linear.f - desiredPosition(time, targets);
     auto cost = ocs2::ScalarFunctionQuadraticApproximation::Zero(state.size(), 0);
     cost.f = 0.5 * weight_ * error.squaredNorm();
@@ -68,13 +68,21 @@ class ToolPositionCost final : public ocs2::StateCost {
   }
 
  private:
+  bool baseRelative() const {
+    const auto& goal = reference_->getTarget();
+    return !goal || goal->baseRelative;
+  }
+
+  ocs2::vector_t evaluationState(const ocs2::vector_t& state) const {
+    ocs2::vector_t evaluated = state;
+    if (baseRelative()) evaluated.segment<6>(6).setZero();
+    return evaluated;
+  }
+
   Eigen::Vector3d desiredPosition(ocs2::scalar_t time, const ocs2::TargetTrajectories& targets) const {
     const auto& goal = reference_->getTarget();
-    if (goal && !goal->baseRelative) return goal->position;
-    const auto desired = targets.getDesiredState(time);
-    if (!goal) return tool_->getPosition(desired).front();
-    const Eigen::Vector3d zyx = desired.segment<3>(9);
-    return desired.segment<3>(6) + ocs2::getRotationMatrixFromZyxEulerAngles(zyx) * goal->position;
+    if (goal) return goal->position;
+    return tool_->getPosition(evaluationState(targets.getDesiredState(time))).front();
   }
 
   const std::unique_ptr<ocs2::EndEffectorKinematics<ocs2::scalar_t>> tool_;
