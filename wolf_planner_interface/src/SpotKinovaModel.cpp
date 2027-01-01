@@ -139,7 +139,7 @@ void validateSpotKinovaPolicy(ocs2::PinocchioInterface& interface, const ocs2::C
       const double speed = velocities.back()[joint.idx_v()];
       if (position < model.lowerPositionLimit[joint.idx_q()] || position > model.upperPositionLimit[joint.idx_q()] ||
           std::abs(speed) > model.velocityLimit[joint.idx_v()]) {
-        throw std::invalid_argument(std::string("Spot+Kinova policy exceeds a position or speed limit for ") + name +
+        throw InfeasibleSpotKinovaPolicy(std::string("Spot+Kinova policy exceeds a position or speed limit for ") + name +
                                     " (position " + std::to_string(position) + ", velocity " + std::to_string(speed) + ")");
       }
     }
@@ -162,8 +162,9 @@ void validateSpotKinovaPolicy(ocs2::PinocchioInterface& interface, const ocs2::C
       for (std::size_t arm = 0; arm < spotKinovaArmJoints.size(); ++arm) {
         const auto* name = spotKinovaArmJoints[arm];
         const auto index = model.joints[model.getJointId(name)].idx_v();
-        if (!std::isfinite(effort[arm]) || std::abs(effort[arm]) > model.effortLimit[index]) {
-          throw std::invalid_argument(std::string("Spot+Kinova policy exceeds the effort limit for ") + name);
+        if (!std::isfinite(effort[arm])) throw std::invalid_argument("Invalid Spot+Kinova policy effort");
+        if (std::abs(effort[arm]) > model.effortLimit[index]) {
+          throw InfeasibleSpotKinovaPolicy(std::string("Spot+Kinova policy exceeds the effort limit for ") + name);
         }
       }
     }

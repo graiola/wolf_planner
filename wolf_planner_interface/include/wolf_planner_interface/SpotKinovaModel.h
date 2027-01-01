@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,11 @@ Eigen::Vector4d spotKinovaArmEffort(ocs2::PinocchioInterface& interface, const o
                                    const ocs2::vector_t& velocity, const ocs2::vector_t& acceleration,
                                    const std::vector<std::string>& footNames,
                                    const std::array<Eigen::Vector3d, 4>& worldForces);
+
+class InfeasibleSpotKinovaPolicy : public std::invalid_argument {
+ public:
+  using std::invalid_argument::invalid_argument;
+};
 
 /** Check actuator bounds and inverse dynamics effort along a sampled policy. */
 void validateSpotKinovaPolicy(ocs2::PinocchioInterface& interface, const ocs2::CentroidalModelInfo& info,

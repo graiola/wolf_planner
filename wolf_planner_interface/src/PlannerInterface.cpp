@@ -143,7 +143,8 @@ void PlannerInterface::starting(const SystemObservation& observation) {
   auto initial = observation;
   initial.time = 0.0;
   lastObservationTime_ = 0.0; activePolicy_ = false; evaluatedPolicy_ = false; failed_ = false;
-  coupledPolicyValidated_ = false;
+  coupledPolicy_.reset();
+  coupledPoliciesAccepted_ = coupledPoliciesRejected_ = 0;
   mpcMrtInterface_->reset();
   mpcMrtInterface_->resetMpcNode(TargetTrajectories({initial.time}, {initial.state}, {initial.input}));
   commands_->reset(initial);
@@ -159,6 +160,11 @@ void PlannerInterface::stopping() {
   if (commands_) commands_->disable();
   if (leggedInterface_) {
     if (auto tool = leggedInterface_->getToolReference()) tool->clear();
+  }
+  if (coupledPoliciesAccepted_ || coupledPoliciesRejected_) {
+    RCLCPP_INFO(nodeHandle_->get_logger(), "WOLF_MPC_POLICIES accepted=%zu rejected=%zu",
+                coupledPoliciesAccepted_, coupledPoliciesRejected_);
+    coupledPoliciesAccepted_ = coupledPoliciesRejected_ = 0;
   }
   if (!mpcUpdateDurations_.empty()) {
     std::sort(mpcUpdateDurations_.begin(), mpcUpdateDurations_.end());
@@ -209,13 +215,34 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
   mpcMrtInterface_->setCurrentObservation(observation);
   commands_->setObservation(observation);
   if (!mpcMrtInterface_->initialPolicyReceived()) return PolicyStatus::Waiting;
-  if (mpcMrtInterface_->updatePolicy()) {
-    activePolicy_ = true;
-    coupledPolicyValidated_ = false;
-  }
+  const bool updated = mpcMrtInterface_->updatePolicy();
+  activePolicy_ |= updated;
   if (!activePolicy_) return PolicyStatus::Waiting;
   try {
-    const auto& policy = mpcMrtInterface_->getPolicy();
+    const bool coupled = leggedInterface_->usesSpotKinovaModel();
+    const auto& candidate = mpcMrtInterface_->getPolicy();
+    if (coupled && updated) {
+      try {
+        validateSpotKinovaPolicy(leggedInterface_->getPinocchioInterface(), info,
+                                leggedInterface_->modelSettings().contactNames3DoF, candidate);
+        if (!candidate.controllerPtr_) throw std::invalid_argument("Missing coupled policy controller");
+        coupledPolicy_ = candidate;
+        coupledPolicyReceived_ = std::chrono::steady_clock::now();
+        ++coupledPoliciesAccepted_;
+      } catch (const InfeasibleSpotKinovaPolicy& error) {
+        ++coupledPoliciesRejected_;
+        RCLCPP_WARN_THROTTLE(nodeHandle_->get_logger(), *nodeHandle_->get_clock(), 1000,
+                             "Discarded infeasible coupled MPC horizon: %s", error.what());
+      }
+    }
+    if (coupled && !coupledPolicy_) return PolicyStatus::Waiting;
+    constexpr std::chrono::milliseconds maxCoupledPolicyAge(100);
+    if (coupled && (std::chrono::steady_clock::now() - coupledPolicyReceived_ > maxCoupledPolicyAge ||
+                    observation.time - coupledPolicy_->timeTrajectory_.front() >
+                        std::chrono::duration<double>(maxCoupledPolicyAge).count())) {
+      return fail("No feasible coupled MPC policy available within 100 ms");
+    }
+    const auto& policy = coupled ? *coupledPolicy_ : candidate;
     if (policy.timeTrajectory_.empty() || observation.time < policy.timeTrajectory_.front() ||
         observation.time > policy.timeTrajectory_.back()) {
       // A slow first solve can already be obsolete. Wait for a fresh solution within
@@ -223,13 +250,14 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
       if (!evaluatedPolicy_) return PolicyStatus::Waiting;
       return fail("MPC policy is outside its valid time horizon");
     }
-    if (leggedInterface_->usesSpotKinovaModel() && !coupledPolicyValidated_) {
-      validateSpotKinovaPolicy(leggedInterface_->getPinocchioInterface(), info,
-                              leggedInterface_->modelSettings().contactNames3DoF, policy);
-      coupledPolicyValidated_ = true;
-    }
     vector_t optimizedState, optimizedInput;
-    mpcMrtInterface_->evaluatePolicy(observation.time, observation.state, optimizedState, optimizedInput, plannedMode_);
+    if (coupled) {
+      optimizedState = LinearInterpolation::interpolate(observation.time, policy.timeTrajectory_, policy.stateTrajectory_);
+      optimizedInput = policy.controllerPtr_->computeInput(observation.time, observation.state);
+      plannedMode_ = policy.modeSchedule_.modeAtTime(observation.time);
+    } else {
+      mpcMrtInterface_->evaluatePolicy(observation.time, observation.state, optimizedState, optimizedInput, plannedMode_);
+    }
     if (optimizedState.size() != info.stateDim || optimizedInput.size() != info.inputDim ||
         !optimizedState.allFinite() || !optimizedInput.allFinite() || plannedMode_ > 15 ||
         !safetyChecker_->check(observation, optimizedState, optimizedInput)) {
@@ -252,10 +280,11 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
     mpcDesBaseAngularVelocity_ = getGlobalAngularVelocityFromEulerAnglesZyxDerivatives(angles, angleRates);
     mpcDesJointPositions_ = configuration.tail(info.actuatedDofNum);
     mpcDesJointVelocities_ = velocity.tail(info.actuatedDofNum);
-    if (leggedInterface_->usesSpotKinovaModel()) {
-      // The short arm lookahead gives the WBC a position error to track even
-      // when a freshly solved policy starts from the measured joint state.
-      // Keep base and support commands at the current observation time.
+    if (coupled && std::all_of(policy.modeSchedule_.modeSequence.begin(), policy.modeSchedule_.modeSequence.end(),
+                              [](auto mode) { return mode == ModeNumber::STANCE; })) {
+      // In steady stance, the arm lookahead supplies a position error even
+      // when the policy starts from the latest measured joint state. During
+      // a gait, evaluate arms, base and feet at the same policy time.
       constexpr double armLookahead = 0.10;
       constexpr auto armJoints = spotKinovaArmJoints.size();
       const double referenceTime = std::min(observation.time + armLookahead, policy.timeTrajectory_.back());
@@ -285,7 +314,8 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
 
 void PlannerInterface::updateVisualization(const SystemObservation&) {
   if (visualization_ && activePolicy_) {
-    visualization_->update(mpcMrtInterface_->getPolicy(), mpcDesFootPositions_, mpcDesContactForces_, plannedMode_);
+    const auto& policy = coupledPolicy_ ? *coupledPolicy_ : mpcMrtInterface_->getPolicy();
+    visualization_->update(policy, mpcDesFootPositions_, mpcDesContactForces_, plannedMode_);
   }
 }
 }  // namespace wolf_planner

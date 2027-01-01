@@ -121,7 +121,9 @@ base-relative position. A later target needs a new timestamp.
 The centroidal model changes with arm configuration and includes arm
 momentum. The MPC uses conservative collision envelopes and verifies
 the sampled policy against the physical arm bounds and inverse-dynamics
-effort. WBID evaluates collision safety with the physical meshes.
+effort. A rejected horizon can only reuse the previous validated policy,
+within both its usable horizon and a 100 ms age bound. WBID evaluates
+collision safety with the physical meshes.
 `WOLF_MPC_PROFILE_TIMING=1` records median, p95, p99, maximum wall time and
 missed update periods.
 

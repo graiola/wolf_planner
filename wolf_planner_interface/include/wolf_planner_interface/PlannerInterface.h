@@ -5,8 +5,10 @@
 
 #include <pinocchio/fwd.hpp>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <rclcpp/rclcpp.hpp>
 #include <ocs2_mpc/MPC_MRT_Interface.h>
@@ -94,7 +96,10 @@ class PlannerInterface {
   double timeOffset_ = 0;
   double lastObservationTime_ = 0;
   bool activePolicy_ = false;
-  bool coupledPolicyValidated_ = false;
+  std::optional<ocs2::PrimalSolution> coupledPolicy_;
+  std::chrono::steady_clock::time_point coupledPolicyReceived_;
+  std::size_t coupledPoliciesAccepted_ = 0;
+  std::size_t coupledPoliciesRejected_ = 0;
   bool profileMpcTiming_ = false;
   std::vector<double> mpcUpdateDurations_;
   std::size_t mpcUpdateCount_ = 0;
