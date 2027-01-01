@@ -7,6 +7,9 @@
 
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
+#include <pinocchio/multibody/geometry.hpp>
+
+#include <hpp/fcl/shape/geometric_shapes.h>
 
 #include "wolf_planner_interface/LeggedInterface.h"
 #include "wolf_planner_interface/ModelCache.h"
@@ -58,7 +61,9 @@ void validateJointPositions(const pinocchio::Model& model, const vector_t& posit
     const scalar_t lower = model.lowerPositionLimit[coordinate];
     const scalar_t upper = model.upperPositionLimit[coordinate];
     const scalar_t position = positions[coordinate - 6];
-    if (allowContinuous && lower == -std::numeric_limits<scalar_t>::infinity() &&
+    const bool continuousArmJoint = model.names[index] == spotKinovaArmJoints.front() ||
+                                    model.names[index] == spotKinovaArmJoints.back();
+    if (allowContinuous && continuousArmJoint && lower == -std::numeric_limits<scalar_t>::infinity() &&
         upper == std::numeric_limits<scalar_t>::infinity()) continue;
     if (!std::isfinite(lower) || !std::isfinite(upper) || lower > upper) {
       throw std::invalid_argument("Invalid URDF position limits for " + model.names[index]);
@@ -95,6 +100,23 @@ std::unique_ptr<StateInputConstraint> spotKinovaArmBounds(const pinocchio::Model
     e[row++] = model.velocityLimit[joint.idx_v()];
   }
   return std::make_unique<LinearStateInputConstraint>(e.head(row), C.topRows(row), D.topRows(row));
+}
+
+void useConservativeCollisionBoxes(pinocchio::GeometryModel& model) {
+  for (auto& object : model.geometryObjects) {
+    if (object.geometry->getObjectType() != hpp::fcl::OT_BVH) continue;
+    object.geometry->computeLocalAABB();
+    const auto& bounds = object.geometry->aabb_local;
+    const Eigen::Vector3d center = (bounds.min_ + bounds.max_) * 0.5;
+    const Eigen::Vector3d dimensions = bounds.max_ - bounds.min_;
+    if (!center.allFinite() || !dimensions.allFinite() || (dimensions.array() < 0.0).any()) {
+      throw std::invalid_argument("Invalid collision mesh bounds for " + object.name);
+    }
+    // Each box contains the mesh. Keep its placement relative to the same
+    // body so the MPC uses the conservative envelope throughout the horizon.
+    object.placement.translation() += object.placement.rotation() * center;
+    object.geometry.reset(new hpp::fcl::Box(dimensions.cwiseMax(1e-6)));
+  }
 }
 
 }  // namespace
@@ -522,6 +544,7 @@ std::unique_ptr<StateCost> LeggedInterface::getSelfCollisionConstraint(const Pin
   loadData::loadStdVectorOfPair(taskFile, prefix + ".collisionLinkPairs", collisionLinkPairs, verbose);
 
   geometryInterfacePtr_ = std::make_unique<PinocchioGeometryInterface>(pinocchioInterface, urdfFile, collisionLinkPairs, collisionObjectPairs);
+  if (spotKinovaModel_) useConservativeCollisionBoxes(geometryInterfacePtr_->getGeometryModel());
   if (verbose) {
     std::cerr << " #### =============================================================================\n";
     const size_t numCollisionPairs = geometryInterfacePtr_->getNumCollisionPairs();
