@@ -243,9 +243,25 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
     auto& armLimits = problem.softConstraintPtr->get("armJointBounds");
     vector_t nearLimit = input;
     nearLimit[movingJoint] = 0.6;
-    const auto nearBound = armLimits.getQuadraticApproximation(0.0, state, nearLimit, targets, precomputation);
+    vector_t nearPositionLimit = state;
+    nearPositionLimit[movingJoint] =
+        model.getPinocchioInterface().getModel().upperPositionLimit[movingJoint - 6] - 0.012;
+    const auto nearBound = armLimits.getQuadraticApproximation(
+        0.0, nearPositionLimit, nearLimit, targets, precomputation);
     require(nearBound.dfdu[movingJoint] > 1.0 && nearBound.dfduu(movingJoint, movingJoint) > 10.0,
             "The SQP input cost does not act against the arm speed limit");
+    vector_t delta = vector_t::Zero(28);
+    delta[movingJoint] = epsilon;
+    const double velocityDifference =
+        (armLimits.getValue(0.0, nearPositionLimit, nearLimit + delta, targets, precomputation) -
+         armLimits.getValue(0.0, nearPositionLimit, nearLimit - delta, targets, precomputation)) / (2.0 * epsilon);
+    const double positionDifference =
+        (armLimits.getValue(0.0, nearPositionLimit + delta, nearLimit, targets, precomputation) -
+         armLimits.getValue(0.0, nearPositionLimit - delta, nearLimit, targets, precomputation)) / (2.0 * epsilon);
+    require(std::abs(velocityDifference - nearBound.dfdu[movingJoint]) < 1e-4,
+            "The arm velocity limit gradient disagrees with finite differences");
+    require(std::abs(positionDifference - nearBound.dfdx[movingJoint]) < 1e-4,
+            "The arm position limit gradient disagrees with finite differences");
   }
   auto settings = model.sqpSettings();
   settings.threadPriority = 0;

@@ -111,14 +111,25 @@ int main(int argc, char** argv) {
       rejectedEffort = std::string(error.what()).find("effort limit") != std::string::npos;
     }
     if (!rejectedEffort) throw std::runtime_error("The policy accepted an excessive arm effort at an event");
-    std::swap(names[0], names[1]);
-    try {
-      wolf_planner::createSpotKinovaModel(file, names);
-    } catch (const std::invalid_argument&) {
-      std::cout << "Spot+Kinova tool transform, momentum map and coordinate guard passed\n";
-      return 0;
-    }
-    throw std::runtime_error("Spot+Kinova accepted a swapped actuator order");
+    const auto rejectsNames = [&](const auto& invalidNames, const char* message) {
+      try {
+        wolf_planner::createSpotKinovaModel(file, invalidNames);
+      } catch (const std::invalid_argument&) {
+        return;
+      }
+      throw std::runtime_error(message);
+    };
+    auto invalidNames = names;
+    std::swap(invalidNames[0], invalidNames[1]);
+    rejectsNames(invalidNames, "Spot+Kinova accepted a swapped actuator order");
+    invalidNames = names;
+    invalidNames[0] = invalidNames[1];
+    rejectsNames(invalidNames, "Spot+Kinova accepted a duplicate actuator");
+    invalidNames = names;
+    invalidNames.pop_back();
+    rejectsNames(invalidNames, "Spot+Kinova accepted a missing actuator");
+    std::cout << "Spot+Kinova tool transform, momentum map and coordinate guard passed\n";
+    return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
