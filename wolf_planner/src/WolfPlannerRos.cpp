@@ -12,6 +12,7 @@
 
 namespace wolf_planner {
 namespace {
+using CoupledObservation = wolf_msgs::msg::LocoManipulationObservation;
 void setVector(const Eigen::Vector3d& value, geometry_msgs::msg::Vector3& message) {
   message.x = value.x(); message.y = value.y(); message.z = value.z();
 }
@@ -69,6 +70,7 @@ bool WolfPlannerRos::init() {
   planner_ = plannerLoader_->createSharedInstance(plannerType == "default" ? "wolf_planner::DefaultPlanner" : "wolf_planner::AdaptivePlanner");
   planner_->setTopicPrefix(topicPrefix);
   planner_->setup(node_, taskFile, urdfFile, referenceFile, parameter(node_, "verbose", false));
+  coupledProfile_ = planner_->getLeggedInterface()->usesSpotKinovaModel();
   planner_->setupMrt();
   contactNames_ = planner_->getLeggedInterface()->modelSettings().contactNames3DoF;
   const auto tasks = parameter(node_, "foot_reference_tasks", std::vector<std::string>{"lf_foot", "lh_foot", "rf_foot", "rh_foot"});
@@ -76,17 +78,40 @@ bool WolfPlannerRos::init() {
     throw std::invalid_argument("foot_reference_tasks must contain four unique LF,LH,RF,RH task IDs");
   }
   const auto references = controllerPrefix_ + "/reference/";
-  for (std::size_t index = 0; index < tasks.size(); ++index) {
-    if (tasks[index].empty()) throw std::invalid_argument("Empty foot task ID");
-    forcePublishers_[index] = node_->create_publisher<wolf_msgs::msg::Wrench>(references + tasks[index] + "_wrench", 1);
-    footPublishers_[index] = node_->create_publisher<wolf_msgs::msg::Cartesian>(references + tasks[index], 1);
+  if (coupledProfile_) {
+    const auto prefix = controllerPrefix_ + "/loco_manipulation/";
+    coupledPolicyPublisher_ = node_->create_publisher<wolf_msgs::msg::LocoManipulationPolicy>(prefix + "policy", 1);
+    coupledObservationSubscription_ = node_->create_subscription<CoupledObservation>(
+        prefix + "observation", rclcpp::SensorDataQoS().keep_last(1),
+        [this](const CoupledObservation& message) { coupledObservationCallback(message); });
+    coupledToolTarget_ = node_->create_subscription<geometry_msgs::msg::PointStamped>(
+        topicPrefix + "/tool_target", rclcpp::QoS(1),
+        [this](const geometry_msgs::msg::PointStamped& message) {
+          if (currentMode_ != "EXT" || faulted_ || !policyReady_) return;
+          const bool baseRelative = message.header.frame_id == "base_link";
+          if (!baseRelative && message.header.frame_id != planner_->getWorldFrame()) return;
+          const auto age = (node_->now() - rclcpp::Time(message.header.stamp, node_->get_clock()->get_clock_type())).seconds();
+          if (age < 0.0 || age > observationTimeout_) return;
+          const Eigen::Vector3d target(message.point.x, message.point.y, message.point.z);
+          if (!planner_->getLeggedInterface()->setToolTarget(coupledMeasuredState_, target, baseRelative)) {
+            RCLCPP_WARN(node_->get_logger(), "Rejected coupled tool target outside the bounded measured workspace");
+          }
+        });
+  } else {
+    for (std::size_t index = 0; index < tasks.size(); ++index) {
+      if (tasks[index].empty()) throw std::invalid_argument("Empty foot task ID");
+      forcePublishers_[index] = node_->create_publisher<wolf_msgs::msg::Wrench>(references + tasks[index] + "_wrench", 1);
+      footPublishers_[index] = node_->create_publisher<wolf_msgs::msg::Cartesian>(references + tasks[index], 1);
+    }
+    basePublisher_ = node_->create_publisher<wolf_msgs::msg::Cartesian>(
+        references + parameter(node_, "base_reference_task", std::string("waist")), 1);
+    posturalPublisher_ = node_->create_publisher<wolf_msgs::msg::Postural>(references + "postural", 1);
+    contactPublisher_ = node_->create_publisher<wolf_msgs::msg::ContactForces>(references + "contacts", 1);
+    observationPublisher_ = node_->create_publisher<wolf_msgs::msg::MpcObservation>(topicPrefix + "/mpc_observation", 1);
+    observationSubscription_ = node_->create_subscription<wolf_msgs::msg::MpcObservation>(controllerPrefix_ + "/mpc_observation",
+        rclcpp::SensorDataQoS().keep_last(1),
+        [this](const wolf_msgs::msg::MpcObservation& message) { observationCallback(message); });
   }
-  basePublisher_ = node_->create_publisher<wolf_msgs::msg::Cartesian>(references + parameter(node_, "base_reference_task", std::string("waist")), 1);
-  posturalPublisher_ = node_->create_publisher<wolf_msgs::msg::Postural>(references + "postural", 1);
-  contactPublisher_ = node_->create_publisher<wolf_msgs::msg::ContactForces>(references + "contacts", 1);
-  observationPublisher_ = node_->create_publisher<wolf_msgs::msg::MpcObservation>(topicPrefix + "/mpc_observation", 1);
-  observationSubscription_ = node_->create_subscription<wolf_msgs::msg::MpcObservation>(controllerPrefix_ + "/mpc_observation",
-      rclcpp::SensorDataQoS().keep_last(1), std::bind(&WolfPlannerRos::observationCallback, this, std::placeholders::_1));
   controllerStateSubscription_ = node_->create_subscription<wolf_msgs::msg::ControllerState>(controllerPrefix_ + "/controller_state",
       rclcpp::QoS(1), std::bind(&WolfPlannerRos::controllerStateCallback, this, std::placeholders::_1));
   controlModeClient_ = node_->create_client<wolf_msgs::srv::String>(controllerPrefix_ + "/set_control_mode");
@@ -104,6 +129,7 @@ void WolfPlannerRos::controllerStateCallback(const wolf_msgs::msg::ControllerSta
   if (active && !controllerRunning_) {
     controllerActivated_ = lastControllerState_;
     lastObservation_ = controllerActivated_;
+    activatedStampNs_ = rclcpp::Time(message->header.stamp).nanoseconds();
   }
   if (!active && controllerRunning_) {
     ++generation_;
@@ -111,6 +137,9 @@ void WolfPlannerRos::controllerStateCallback(const wolf_msgs::msg::ControllerSta
     planner_->clearFailure();
     faulted_ = false; autostartAttempted_ = false; controlModePending_ = false; policyReady_ = false;
     contractValidated_ = false; contractPending_ = false;
+    coupledEpoch_ = 0;
+    coupledSequence_ = 0;
+    coupledMeasuredState_.resize(0);
   }
   controllerRunning_ = active;
 }
@@ -119,14 +148,18 @@ void WolfPlannerRos::checkControllerContract() {
   if (contractValidated_ || contractPending_ || faulted_ || !controllerRunning_ || !parameterClient_->service_is_ready()) return;
   contractPending_ = true;
   const auto generation = generation_;
-  parameterClient_->get_parameters({"mpc_joint_names", "mpc_contact_names", "mpc_contract_version", "mpc_world_frame"},
+  std::vector<std::string> requested{"mpc_joint_names", "mpc_contact_names", "mpc_contract_version", "mpc_world_frame"};
+  if (coupledProfile_) requested.push_back("mpc_contract_profile");
+  parameterClient_->get_parameters(requested,
       [this, generation](std::shared_future<std::vector<rclcpp::Parameter>> future) {
     if (generation != generation_) return;
     contractPending_ = false;
     try {
       const auto parameters = future.get();
-      if (parameters.size() != 4 || parameters[2].as_int() != 2) {
-        throw std::runtime_error("Controller MPC contract version 2 is required for guarded MPC activation");
+      const auto version = coupledProfile_ ? CoupledObservation::VERSION : 2;
+      if (parameters.size() != (coupledProfile_ ? 5u : 4u) || parameters[2].as_int() != version ||
+          (coupledProfile_ && parameters[4].as_string() != CoupledObservation::PROFILE)) {
+        throw std::runtime_error("Controller MPC profile or version does not match the planner");
       }
       const auto joints = parameters[0].as_string_array();
       const auto contacts = parameters[1].as_string_array();
@@ -144,15 +177,33 @@ void WolfPlannerRos::checkControllerContract() {
   });
 }
 
-void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation::ConstSharedPtr& message) {
+void WolfPlannerRos::coupledObservationCallback(const CoupledObservation& message) {
+  if (!controllerRunning_ || faulted_ || !contractValidated_) return;
+  if (rclcpp::Time(message.header.stamp).nanoseconds() < activatedStampNs_) return;
+  if (message.version != CoupledObservation::VERSION || message.profile != CoupledObservation::PROFILE ||
+      message.header.frame_id != planner_->getWorldFrame() || message.epoch == 0) {
+    fault("Invalid coupled MPC observation profile, frame or epoch");
+    return;
+  }
+  if (coupledEpoch_ != 0 && coupledEpoch_ != message.epoch) {
+    fault("Coupled MPC observation changed epoch while the controller was active");
+    return;
+  }
+  coupledEpoch_ = message.epoch;
+  coupledObservationHeader_ = message.header;
+  observationCallback(message.observation);
+}
+
+void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation& message) {
   lastObservation_ = std::chrono::steady_clock::now();
   if (!controllerRunning_ || faulted_ || !contractValidated_) return;
   const auto& info = planner_->getLeggedInterface()->getCentroidalModelInfo();
-  if (!mpc_observation_conversions::validMessage(*message, info.stateDim, info.inputDim)) {
+  if (!mpc_observation_conversions::validMessage(message, info.stateDim, info.inputDim)) {
     fault("Malformed MPC observation: check dimensions, finite values and contact mode; use the matching ROS 2 controller revision");
     return;
   }
-  auto observation = mpc_observation_conversions::readMessage(*message);
+  auto observation = mpc_observation_conversions::readMessage(message);
+  if (coupledProfile_) coupledMeasuredState_ = observation.state;
   try {
     if (!planner_->isRunning()) {
       if (planner_->hasFailed()) { fault("MPC worker failed"); return; }
@@ -176,7 +227,7 @@ void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation::C
         autostartAttempted_ = true;
       } else if (!controlModePending_ && elapsed(firstPolicy_) >= autostartDelay_ &&
                  elapsed(lastModeRequest_) >= 0.2) {
-        requestControlMode("MPC");
+        requestControlMode(coupledProfile_ ? "LOCO_MANIPULATION" : "MPC");
       }
     }
     planner_->updateVisualization(observation);
@@ -186,6 +237,36 @@ void WolfPlannerRos::observationCallback(const wolf_msgs::msg::MpcObservation::C
 }
 
 void WolfPlannerRos::publishReferences(const ocs2::SystemObservation& observation) {
+  if (coupledProfile_) {
+    wolf_msgs::msg::LocoManipulationPolicy policy;
+    policy.header = coupledObservationHeader_;
+    policy.version = CoupledObservation::VERSION;
+    policy.profile = CoupledObservation::PROFILE;
+    policy.epoch = coupledEpoch_;
+    policy.sequence = ++coupledSequence_;
+    const auto& quaternion = planner_->getDesiredBaseQuaternion();
+    policy.base_pose.orientation.x = quaternion.x();
+    policy.base_pose.orientation.y = quaternion.y();
+    policy.base_pose.orientation.z = quaternion.z();
+    policy.base_pose.orientation.w = quaternion.w();
+    setPosition(planner_->getDesiredBasePosition(), policy.base_pose.position);
+    setVector(planner_->getDesiredBaseLinearVelocity(), policy.base_twist.linear);
+    setVector(planner_->getDesiredBaseAngularVelocity(), policy.base_twist.angular);
+    policy.contact = decodeContactMode(planner_->getPlannedMode());
+    for (std::size_t foot = 0; foot < policy.contact.size(); ++foot) {
+      setPosition(planner_->getDesiredFootPositions()[foot], policy.foot_position[foot]);
+      setVector(planner_->getDesiredFootVelocities()[foot], policy.foot_velocity[foot]);
+      setVector(planner_->getDesiredContactForces()[foot], policy.contact_force[foot]);
+    }
+    const auto& position = planner_->getDesiredJointPositions();
+    const auto& velocity = planner_->getDesiredJointVelocities();
+    for (std::size_t joint = 0; joint < policy.joint_position.size(); ++joint) {
+      policy.joint_position[joint] = position[joint];
+      policy.joint_velocity[joint] = velocity[joint];
+    }
+    coupledPolicyPublisher_->publish(policy);
+    return;
+  }
   std_msgs::msg::Header header;
   header.stamp = node_->now();
   header.frame_id = planner_->getWorldFrame();
@@ -240,6 +321,7 @@ void WolfPlannerRos::publishReferences(const ocs2::SystemObservation& observatio
 
 bool WolfPlannerRos::referenceConsumersReady() const {
   const auto matched = [](const auto& publisher) { return publisher->get_subscription_count() > 0; };
+  if (coupledProfile_) return matched(coupledPolicyPublisher_);
   if (!matched(basePublisher_) || !matched(posturalPublisher_) || !matched(contactPublisher_)) return false;
   for (std::size_t index = 0; index < 4; ++index) {
     if (!matched(forcePublishers_[index]) || !matched(footPublishers_[index])) return false;
@@ -273,14 +355,15 @@ void WolfPlannerRos::requestControlMode(const std::string& mode) {
         "Controller mode service unavailable; could not request %s", mode.c_str());
     return;
   }
-  if (mode == "MPC") controlModePending_ = true;
+  const bool toExternal = mode == "MPC" || mode == "LOCO_MANIPULATION";
+  if (toExternal) controlModePending_ = true;
   auto request = std::make_shared<wolf_msgs::srv::String::Request>();
   request->data = mode;
   const auto generation = generation_;
   controlModeClient_->async_send_request(request,
-      [this, mode, generation](rclcpp::Client<wolf_msgs::srv::String>::SharedFuture future) {
+      [this, mode, toExternal, generation](rclcpp::Client<wolf_msgs::srv::String>::SharedFuture future) {
     if (generation != generation_) return;
-    if (mode == "MPC") controlModePending_ = false;
+    if (toExternal) controlModePending_ = false;
     try {
       // Service success acknowledges queue admission. Only controller-state
       // telemetry confirms that the control thread actually entered EXT; an

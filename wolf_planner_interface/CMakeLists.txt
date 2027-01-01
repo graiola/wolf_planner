@@ -23,6 +23,7 @@ add_library(${PROJECT_NAME} SHARED
   src/LeggedReferenceManager.cpp
   src/LeggedRobotPreComputation.cpp
   src/LeggedInterface.cpp
+  src/SpotKinovaModel.cpp
   src/ros2/CommandInterface.cpp
   src/visualization/PlannerVisualization.cpp
 )

@@ -11,10 +11,14 @@
 #include <ocs2_core/thread_support/SetThreadPriority.h>
 #include "wolf_planner_interface/PlannerInterface.h"
 #include "wolf_planner_interface/ContactMode.h"
+#include "wolf_planner_interface/SpotKinovaModel.h"
+#include "wolf_planner_interface/cost/ToolPositionCost.h"
 #include "wolf_planner_interface/ros2/CommandInterface.h"
 #include "wolf_planner_interface/ros2/Parameters.h"
 #include "wolf_planner_interface/visualization/PlannerVisualization.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <stdexcept>
 
@@ -53,6 +57,9 @@ bool PlannerInterface::setup(const rclcpp::Node::SharedPtr& node, const std::str
       leggedInterface_->mpcSettings().timeHorizon_);
   mpc_->getSolverPtr()->setReferenceManager(leggedInterface_->getReferenceManagerPtr());
   mpc_->getSolverPtr()->addSynchronizedModule(commands_);
+  if (auto tool = leggedInterface_->getToolReference()) {
+    mpc_->getSolverPtr()->addSynchronizedModule(tool);
+  }
   setupSynchronizedModules();
   if (parameter(node, "visualize", true)) {
     visualization_ = std::make_shared<PlannerVisualization>(node, leggedInterface_, topicPrefix_, worldFrame_);
@@ -85,6 +92,9 @@ void PlannerInterface::setupMrt() {
   if (mpcThread_.joinable()) throw std::logic_error("MPC worker already initialized");
   const double frequency = leggedInterface_->mpcSettings().mpcDesiredFrequency_;
   if (!std::isfinite(frequency) || frequency <= 0) throw std::invalid_argument("mpcDesiredFrequency must be positive");
+  const auto* timing = std::getenv("WOLF_MPC_PROFILE_TIMING");
+  profileMpcTiming_ = timing && std::string(timing) == "1";
+  if (profileMpcTiming_) mpcUpdateDurations_.reserve(8192);
   mpcMrtInterface_ = std::make_shared<MPC_MRT_Interface>(*mpc_);
   mpcMrtInterface_->initRollout(&leggedInterface_->getRollout());
   threadRunning_ = true;
@@ -100,10 +110,19 @@ void PlannerInterface::runMpc() {
   while (threadRunning_) {
     workerCondition_.wait(lock, [this] { return !threadRunning_ || plannerRunning_; });
     if (!threadRunning_) break;
-    const auto next = std::chrono::steady_clock::now() + period;
+    const auto started = std::chrono::steady_clock::now();
+    const auto next = started + period;
     try {
       // Only this worker advances the MPC. Reset/stop take the same lock.
       mpcMrtInterface_->advanceMpc();
+      if (profileMpcTiming_) {
+        const auto finished = std::chrono::steady_clock::now();
+        const double elapsedMs = std::chrono::duration<double, std::milli>(finished - started).count();
+        ++mpcUpdateCount_;
+        mpcDeadlineMisses_ += finished > next;
+        mpcMaximumUpdateMs_ = std::max(mpcMaximumUpdateMs_, elapsedMs);
+        if (mpcUpdateDurations_.size() < mpcUpdateDurations_.capacity()) mpcUpdateDurations_.push_back(elapsedMs);
+      }
     } catch (const std::exception& error) {
       RCLCPP_ERROR(nodeHandle_->get_logger(), "MPC solve failed: %s", error.what());
       failed_ = true; plannerRunning_ = false; commands_->disable();
@@ -122,6 +141,7 @@ void PlannerInterface::starting(const SystemObservation& observation) {
   auto initial = observation;
   initial.time = 0.0;
   lastObservationTime_ = 0.0; activePolicy_ = false; evaluatedPolicy_ = false; failed_ = false;
+  coupledPolicyValidated_ = false;
   mpcMrtInterface_->reset();
   mpcMrtInterface_->resetMpcNode(TargetTrajectories({initial.time}, {initial.state}, {initial.input}));
   commands_->reset(initial);
@@ -135,6 +155,23 @@ void PlannerInterface::stopping() {
   workerCondition_.notify_one();
   std::lock_guard<std::mutex> lock(workerMutex_);
   if (commands_) commands_->disable();
+  if (leggedInterface_) {
+    if (auto tool = leggedInterface_->getToolReference()) tool->clear();
+  }
+  if (!mpcUpdateDurations_.empty()) {
+    std::sort(mpcUpdateDurations_.begin(), mpcUpdateDurations_.end());
+    const auto percentile = [this](double fraction) {
+      return mpcUpdateDurations_[static_cast<std::size_t>(std::ceil(fraction * mpcUpdateDurations_.size())) - 1];
+    };
+    RCLCPP_INFO(nodeHandle_->get_logger(),
+        "WOLF_MPC_TIMING updates=%zu measured=%zu misses=%zu p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f",
+        mpcUpdateCount_, mpcUpdateDurations_.size(), mpcDeadlineMisses_, percentile(0.50), percentile(0.95),
+        percentile(0.99), mpcMaximumUpdateMs_);
+    mpcUpdateDurations_.clear();
+    mpcUpdateCount_ = 0;
+    mpcDeadlineMisses_ = 0;
+    mpcMaximumUpdateMs_ = 0.0;
+  }
 }
 
 void PlannerInterface::clearFailure() {
@@ -170,7 +207,10 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
   mpcMrtInterface_->setCurrentObservation(observation);
   commands_->setObservation(observation);
   if (!mpcMrtInterface_->initialPolicyReceived()) return PolicyStatus::Waiting;
-  activePolicy_ = mpcMrtInterface_->updatePolicy() || activePolicy_;
+  if (mpcMrtInterface_->updatePolicy()) {
+    activePolicy_ = true;
+    coupledPolicyValidated_ = false;
+  }
   if (!activePolicy_) return PolicyStatus::Waiting;
   try {
     const auto& policy = mpcMrtInterface_->getPolicy();
@@ -180,6 +220,11 @@ PlannerInterface::PolicyStatus PlannerInterface::updatePolicy(SystemObservation&
       // the node's bounded startup interval; never extrapolate an expired policy.
       if (!evaluatedPolicy_) return PolicyStatus::Waiting;
       return fail("MPC policy is outside its valid time horizon");
+    }
+    if (leggedInterface_->usesSpotKinovaModel() && !coupledPolicyValidated_) {
+      validateSpotKinovaPolicy(leggedInterface_->getPinocchioInterface(), info,
+                              leggedInterface_->modelSettings().contactNames3DoF, policy);
+      coupledPolicyValidated_ = true;
     }
     vector_t optimizedState, optimizedInput;
     mpcMrtInterface_->evaluatePolicy(observation.time, observation.state, optimizedState, optimizedInput, plannedMode_);

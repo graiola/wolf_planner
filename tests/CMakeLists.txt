@@ -6,6 +6,16 @@ if(NOT TARGET wolf_planner_mpc::robotics)
 endif()
 enable_testing()
 set(WOLF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set(WOLF_PLANNER_TEST_SPOT_KINOVA_URDF "" CACHE FILEPATH "Expanded physical Spot+Kinova URDF")
+if(WOLF_PLANNER_TEST_SPOT_KINOVA_URDF)
+  add_executable(wolf_planner_spot_kinova_model_test
+    spot_kinova_model.cpp
+    ${WOLF_ROOT}/wolf_planner_interface/src/SpotKinovaModel.cpp)
+  target_include_directories(wolf_planner_spot_kinova_model_test PRIVATE ${WOLF_ROOT}/wolf_planner_interface/include)
+  target_link_libraries(wolf_planner_spot_kinova_model_test PRIVATE wolf_planner_mpc::robotics)
+  add_test(NAME wolf_planner_spot_kinova_model
+    COMMAND wolf_planner_spot_kinova_model_test "${WOLF_PLANNER_TEST_SPOT_KINOVA_URDF}")
+endif()
 add_executable(wolf_planner_model_cache_test model_cache.cpp)
 target_include_directories(wolf_planner_model_cache_test PRIVATE ${WOLF_ROOT}/wolf_planner_interface/include)
 target_link_libraries(wolf_planner_model_cache_test PRIVATE wolf_planner_mpc::mpc)
@@ -34,6 +44,7 @@ if(WOLF_PLANNER_TEST_MODEL)
     ${WOLF_ROOT}/wolf_planner_interface/src/LeggedReferenceManager.cpp
     ${WOLF_ROOT}/wolf_planner_interface/src/LeggedRobotPreComputation.cpp
     ${WOLF_ROOT}/wolf_planner_interface/src/LeggedInterface.cpp
+    ${WOLF_ROOT}/wolf_planner_interface/src/SpotKinovaModel.cpp
     ${WOLF_ROOT}/wolf_planner_adaptive/src/TerrainEstimator.cpp
     ${WOLF_ROOT}/wolf_planner_adaptive/src/ContactForcesEstimator.cpp
     ${WOLF_ROOT}/wolf_planner_adaptive/src/OdomEstimator.cpp

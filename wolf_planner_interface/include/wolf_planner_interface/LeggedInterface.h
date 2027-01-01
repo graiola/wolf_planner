@@ -24,6 +24,8 @@ namespace wolf_planner {
 using namespace ocs2;
 using namespace legged_robot;
 
+class ToolPositionReference;
+
 class LeggedInterface : public RobotInterface {
  public:
   LeggedInterface(const std::string& taskFile, const std::string& urdfFile, const std::string& referenceFile,
@@ -37,6 +39,9 @@ class LeggedInterface : public RobotInterface {
   const OptimalControlProblem& getOptimalControlProblem() const override { return *problemPtr_; }
 
   const ModelSettings& modelSettings() const { return modelSettings_; }
+  bool usesSpotKinovaModel() const { return spotKinovaModel_; }
+  std::shared_ptr<ToolPositionReference> getToolReference() const { return toolReference_; }
+  bool setToolTarget(const vector_t& measuredState, const Eigen::Vector3d& position, bool baseRelative);
   /** Isolate concurrent ROS instances before constructing generated models. */
   void setModelCacheNamespace(const std::string& instance, const std::string& cacheRoot = "");
   const mpc::Settings& mpcSettings() const { return mpcSettings_; }
@@ -94,6 +99,9 @@ class LeggedInterface : public RobotInterface {
   std::unique_ptr<Initializer> initializerPtr_;
 
   vector_t initialState_;
+  std::unique_ptr<EndEffectorKinematics<scalar_t>> toolKinematics_;
+  std::shared_ptr<ToolPositionReference> toolReference_;
+  bool spotKinovaModel_ = false;
   bool cacheNamespaceConfigured_ = false;
 };
 

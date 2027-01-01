@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Exercise the actual Wolf model and SQP solve without requiring ROS.
 #include <pinocchio/fwd.hpp>
+#include <pinocchio/multibody/model.hpp>
 #include <wolf_planner_interface/LeggedInterface.h>
 #include <wolf_planner_interface/SafetyChecker.h>
+#include <wolf_planner_interface/SpotKinovaModel.h>
 #include <wolf_planner_adaptive/AdaptivePlannerRobotInterface.h>
 #include <wolf_planner_adaptive/AdaptivePlannerReferenceManager.h>
 #include <wolf_planner_adaptive/AdaptivePlannerPreComputation.h>
@@ -158,7 +160,8 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
     const std::string& urdf, const std::string& reference) {
   model.setupOptimalControlProblem(task, urdf, reference, false);
   const auto& info = model.getCentroidalModelInfo();
-  require(info.stateDim == 24 && info.inputDim == 24, "Wolf quadruped state/input contract changed");
+  const auto dimensions = model.usesSpotKinovaModel() ? 28u : 24u;
+  require(info.stateDim == dimensions && info.inputDim == dimensions, "Wolf profile state/input dimensions changed");
   require(info.robotMass > 0.0, "Model mass must be positive");
   std::cout << "MODEL mass_kg=" << info.robotMass << " state_dim=" << info.stateDim
             << " input_dim=" << info.inputDim << '\n';
@@ -178,11 +181,19 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
   const auto& problem = model.getOptimalControlProblem();
   PreComputation precomputation;
   auto& dynamics = *problem.dynamicsPtr;
+  Eigen::Index movingJoint = -1;
   const auto approximation = dynamics.linearApproximation(0.0, state, input, precomputation);
   require(approximation.f.allFinite() && approximation.dfdx.allFinite() && approximation.dfdu.allFinite(),
       "Robot dynamics or derivatives are not finite");
   require(approximation.f.head<3>().norm() < 1e-10,
       "Nominal support force does not balance gravity for the actual robot mass");
+  if (model.usesSpotKinovaModel()) {
+    const auto& pinocchio = model.getPinocchioInterface().getModel();
+    const auto& shoulder = pinocchio.joints[pinocchio.getJointId("kinova_joint_2")];
+    require(approximation.dfdu.block<6, 1>(6, 12 + shoulder.idx_v() - 6).norm() > 1e-5,
+        "Arm velocity is uncoupled from the floating-base velocity");
+    movingJoint = 6 + shoulder.idx_q();
+  }
   // Verify generated derivatives against central differences of the actual
   // centroidal model. Independent perturbations cover state and contact input.
   constexpr double epsilon = 1e-6;
@@ -203,7 +214,9 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
         "Centroidal input Jacobian disagrees with finite differences");
   }
   auto manager = model.getLeggedReferenceManagerPtr();
-  manager->setTargetTrajectories(TargetTrajectories({0.0, 0.2}, {state, state}, {input, input}));
+  vector_t target = state;
+  if (movingJoint >= 0) target[movingJoint] += 0.05;
+  manager->setTargetTrajectories(TargetTrajectories({0.0, 0.2}, {state, target}, {input, input}));
   auto settings = model.sqpSettings();
   settings.threadPriority = 0;
   settings.printSolverStatistics = false;
@@ -213,10 +226,16 @@ void checkModel(wolf_planner::LeggedInterface& model, const std::string& task,
   const auto solution = solver.primalSolution(0.2);
   require(solution.timeTrajectory_.size() > 2, "Quadruped SQP returned no usable horizon");
   require(solution.timeTrajectory_.back() >= 0.2 - 1e-8, "Quadruped SQP truncated the horizon");
-  for (const auto& x : solution.stateTrajectory_) require(x.size() == 24 && x.allFinite(), "Invalid quadruped state trajectory");
-  for (const auto& u : solution.inputTrajectory_) require(u.size() == 24 && u.allFinite(), "Invalid quadruped input trajectory");
+  for (const auto& x : solution.stateTrajectory_) require(x.size() == dimensions && x.allFinite(), "Invalid quadruped state trajectory");
+  for (const auto& u : solution.inputTrajectory_) require(u.size() == dimensions && u.allFinite(), "Invalid quadruped input trajectory");
   require(solution.stateTrajectory_.front().isApprox(state, 1e-10), "Solver changed the initial measured state");
   require(std::isfinite(solver.getIterationsLog().back().cost), "Quadruped objective is non-finite");
+  if (movingJoint >= 0) {
+    require(solution.stateTrajectory_.back()[movingJoint] > state[movingJoint] + 1e-4,
+        "The coupled solver did not move the shoulder toward the tool target");
+    wolf_planner::validateSpotKinovaPolicy(model.getPinocchioInterface(), info,
+                                          model.modelSettings().contactNames3DoF, solution);
+  }
   if (auto adaptive = std::dynamic_pointer_cast<ocs2::legged_robot::AdaptivePlannerReferenceManager>(manager)) {
     checkAdaptivePlane(model, *adaptive, state, input);
   }

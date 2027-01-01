@@ -11,12 +11,14 @@
 #include "wolf_planner_interface/LeggedInterface.h"
 #include "wolf_planner_interface/ModelCache.h"
 #include "wolf_planner_interface/LeggedRobotPreComputation.h"
+#include "wolf_planner_interface/SpotKinovaModel.h"
 #include "wolf_planner_interface/constraint/FrictionConeConstraint.h"
 #include "wolf_planner_interface/constraint/LeggedSelfCollisionConstraint.h"
 #include "wolf_planner_interface/constraint/NormalVelocityConstraintCppAd.h"
 #include "wolf_planner_interface/constraint/ZeroForceConstraint.h"
 #include "wolf_planner_interface/constraint/ZeroVelocityConstraintCppAd.h"
 #include "wolf_planner_interface/cost/LeggedRobotQuadraticTrackingCost.h"
+#include "wolf_planner_interface/cost/ToolPositionCost.h"
 #include "wolf_planner_interface/initialization/LeggedRobotInitializer.h"
 
 #include <ocs2_centroidal_model/AccessHelperFunctions.h>
@@ -24,6 +26,7 @@
 #include <ocs2_centroidal_model/FactoryFunctions.h>
 #include <ocs2_centroidal_model/ModelHelperFunctions.h>
 #include <ocs2_core/misc/LoadData.h>
+#include <ocs2_core/constraint/LinearStateInputConstraint.h>
 #include <ocs2_core/misc/LoadStdVectorOfPair.h>
 #include <ocs2_core/soft_constraint/StateInputSoftConstraint.h>
 #include <ocs2_core/soft_constraint/StateSoftConstraint.h>
@@ -37,13 +40,15 @@
 #include <boost/filesystem/path.hpp>
 
 #include <cmath>
+#include <limits>
 #include <set>
 #include <sstream>
 
 namespace wolf_planner {
 namespace {
 
-void validateJointPositions(const pinocchio::Model& model, const vector_t& positions, const char* setting) {
+void validateJointPositions(const pinocchio::Model& model, const vector_t& positions, const char* setting,
+                            bool allowContinuous = false) {
   if (positions.size() != model.nq - 6 || !positions.allFinite()) {
     throw std::invalid_argument(std::string(setting) + " must contain one finite position per actuated joint");
   }
@@ -53,6 +58,8 @@ void validateJointPositions(const pinocchio::Model& model, const vector_t& posit
     const scalar_t lower = model.lowerPositionLimit[coordinate];
     const scalar_t upper = model.upperPositionLimit[coordinate];
     const scalar_t position = positions[coordinate - 6];
+    if (allowContinuous && lower == -std::numeric_limits<scalar_t>::infinity() &&
+        upper == std::numeric_limits<scalar_t>::infinity()) continue;
     if (!std::isfinite(lower) || !std::isfinite(upper) || lower > upper) {
       throw std::invalid_argument("Invalid URDF position limits for " + model.names[index]);
     }
@@ -63,6 +70,31 @@ void validateJointPositions(const pinocchio::Model& model, const vector_t& posit
       throw std::invalid_argument(error.str());
     }
   }
+}
+
+std::unique_ptr<StateInputConstraint> spotKinovaArmBounds(const pinocchio::Model& model,
+                                                          const CentroidalModelInfo& info) {
+  matrix_t C = matrix_t::Zero(12, info.stateDim);
+  matrix_t D = matrix_t::Zero(12, info.inputDim);
+  vector_t e(12);
+  Eigen::Index row = 0;
+  for (std::size_t arm = 0; arm < spotKinovaArmJoints.size(); ++arm) {
+    const auto& joint = model.joints[model.getJointId(spotKinovaArmJoints[arm])];
+    const auto q = joint.idx_q();
+    const auto stateIndex = 6 + q;
+    const auto inputIndex = 3 * info.numThreeDofContacts + joint.idx_v() - 6;
+    if (arm == 1 || arm == 2) {
+      C(row, stateIndex) = 1.0;
+      e[row++] = -model.lowerPositionLimit[q];
+      C(row, stateIndex) = -1.0;
+      e[row++] = model.upperPositionLimit[q];
+    }
+    D(row, inputIndex) = 1.0;
+    e[row++] = model.velocityLimit[joint.idx_v()];
+    D(row, inputIndex) = -1.0;
+    e[row++] = model.velocityLimit[joint.idx_v()];
+  }
+  return std::make_unique<LinearStateInputConstraint>(e.head(row), C.topRows(row), D.topRows(row));
 }
 
 }  // namespace
@@ -98,6 +130,13 @@ LeggedInterface::LeggedInterface(const std::string& taskFile, const std::string&
   loadData::loadCppDataType(taskFile, "wolf_planner_interface.verbose", verbose);
 
   // load setting from loading file
+  boost::property_tree::ptree taskSettings;
+  boost::property_tree::read_info(taskFile, taskSettings);
+  const auto profile = taskSettings.get_optional<std::string>("model_settings.profile");
+  if (profile && *profile != spotKinovaProfile) {
+    throw std::invalid_argument("Unsupported Wolf centroidal model profile: " + *profile);
+  }
+  spotKinovaModel_ = profile.has_value();
   modelSettings_ = loadModelSettings(taskFile, "model_settings", verbose);
   loadData::loadCppDataType(taskFile, "model_settings.modelFolderCppAd", modelSettings_.modelFolderCppAd);
   loadData::loadStdVector(taskFile, "model_settings.jointNames", modelSettings_.jointNames);
@@ -140,6 +179,17 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
 
   // Cost terms
   problemPtr_->costPtr->add("baseTrackingCost", getBaseTrackingCost(taskFile, centroidalModelInfo_, verbose));
+  if (spotKinovaModel_) {
+    problemPtr_->inequalityConstraintPtr->add("armJointBounds",
+        spotKinovaArmBounds(pinocchioInterfacePtr_->getModel(), centroidalModelInfo_));
+    double toolWeight;
+    loadData::loadCppDataType(taskFile, "spot_kinova.toolPositionWeight", toolWeight);
+    toolKinematics_ = getEeKinematicsPtr({spotKinovaTool}, "kinova_tool");
+    toolReference_ = std::make_shared<ToolPositionReference>();
+    auto tracking = std::make_unique<ToolPositionCost>(*toolKinematics_, toolWeight, toolReference_);
+    problemPtr_->finalCostPtr->add("toolPositionTracking", std::unique_ptr<StateCost>(tracking->clone()));
+    problemPtr_->stateCostPtr->add("toolPositionTracking", std::move(tracking));
+  }
 
   // Constraint terms
   // friction cone settings
@@ -175,6 +225,20 @@ void LeggedInterface::setupOptimalControlProblem(const std::string& taskFile, co
   initializerPtr_ = std::make_unique<LeggedRobotInitializer>(centroidalModelInfo_, *referenceManagerPtr_, extendNormalizedNomentum);
 }
 
+bool LeggedInterface::setToolTarget(const vector_t& measuredState, const Eigen::Vector3d& position, bool baseRelative) {
+  if (!toolReference_ || !position.allFinite() || measuredState.size() != centroidalModelInfo_.stateDim ||
+      !measuredState.allFinite()) return false;
+  Eigen::Vector3d worldPosition = position;
+  if (baseRelative) {
+    const Eigen::Vector3d zyx = measuredState.segment<3>(9);
+    worldPosition = measuredState.segment<3>(6) + getRotationMatrixFromZyxEulerAngles(zyx) * position;
+  }
+  const double travel = (worldPosition - toolKinematics_->getPosition(measuredState).front()).norm();
+  if (!std::isfinite(travel) || travel > 0.10) return false;
+  toolReference_->setTarget({position, baseRelative});
+  return true;
+}
+
 /******************************************************************************************************/
 /******************************************************************************************************/
 /******************************************************************************************************/
@@ -184,15 +248,18 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
   // contacts would otherwise become ambiguous geometry indices downstream.
   const auto& joints = modelSettings_.jointNames;
   const auto& contacts = modelSettings_.contactNames3DoF;
-  if (joints.size() != 12 || std::set<std::string>(joints.begin(), joints.end()).size() != 12) {
-    throw std::invalid_argument("model_settings.jointNames must contain twelve unique scalar leg joints");
+  const auto actuatorCount = spotKinovaModel_ ? 16u : 12u;
+  if (joints.size() != actuatorCount || std::set<std::string>(joints.begin(), joints.end()).size() != actuatorCount) {
+    throw std::invalid_argument(spotKinovaModel_ ? "model_settings.jointNames must contain sixteen unique scalar joints"
+                                               : "model_settings.jointNames must contain twelve unique scalar leg joints");
   }
   if (contacts.size() != 4 || std::set<std::string>(contacts.begin(), contacts.end()).size() != 4) {
     throw std::invalid_argument("model_settings.contactNames3DoF must contain four unique contact frames");
   }
   // PinocchioInterface
-  pinocchioInterfacePtr_ =
-      std::make_unique<PinocchioInterface>(centroidal_model::createPinocchioInterface(urdfFile, modelSettings_.jointNames));
+  pinocchioInterfacePtr_ = std::make_unique<PinocchioInterface>(
+      spotKinovaModel_ ? createSpotKinovaModel(urdfFile, joints)
+                       : centroidal_model::createPinocchioInterface(urdfFile, joints));
 
   // The configured state weights and initial joint values use jointNames.
   // Pinocchio reduces a model without promising to reorder its coordinates.
@@ -220,19 +287,21 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
   // controller. Equivalent angles separated by 2*pi have identical kinematics
   // but a different quadratic tracking error and postural command.
   const auto defaultJoints = centroidal_model::loadDefaultJointState(model.nq - 6, referenceFile);
-  validateJointPositions(model, defaultJoints, "reference.info defaultJointState");
+  validateJointPositions(model, defaultJoints, "reference.info defaultJointState", spotKinovaModel_);
 
   // CentroidalModelInfo
+  const auto modelType = centroidal_model::loadCentroidalType(taskFile);
+  if (spotKinovaModel_ && modelType != CentroidalModelType::FullCentroidalDynamics) {
+    throw std::invalid_argument("spot_kinova_v1 requires full centroidal dynamics");
+  }
   centroidalModelInfo_ = centroidal_model::createCentroidalModelInfo(
-      *pinocchioInterfacePtr_, centroidal_model::loadCentroidalType(taskFile),
+      *pinocchioInterfacePtr_, modelType,
       defaultJoints, modelSettings_.contactNames3DoF, modelSettings_.contactNames6DoF);
 
-  // The Wolf transport and gait contract is a 12-joint quadruped in
-  // LF, LH, RF, RH order. Reject a different model before indexing its state.
-  if (centroidalModelInfo_.actuatedDofNum != 12 ||
+  if (centroidalModelInfo_.actuatedDofNum != actuatorCount ||
       centroidalModelInfo_.numThreeDofContacts != 4 ||
       centroidalModelInfo_.numSixDofContacts != 0) {
-    throw std::invalid_argument("Wolf MPC requires 12 actuated joints and four 3-DoF contacts (LF, LH, RF, RH)");
+    throw std::invalid_argument("Wolf MPC requires the profile's actuator count and four 3-DoF foot contacts");
   }
 
   initialState_.setZero(centroidalModelInfo_.stateDim);
@@ -240,7 +309,8 @@ void LeggedInterface::setupModel(const std::string& taskFile, const std::string&
   if (!initialState_.allFinite()) {
     throw std::invalid_argument("task.info initialState must be finite");
   }
-  validateJointPositions(model, initialState_.tail(centroidalModelInfo_.actuatedDofNum), "task.info initialState");
+  validateJointPositions(model, initialState_.tail(centroidalModelInfo_.actuatedDofNum), "task.info initialState",
+                         spotKinovaModel_);
 }
 
 /******************************************************************************************************/
@@ -303,6 +373,20 @@ matrix_t LeggedInterface::initializeInputCostWeight(const std::string& taskFile,
 
   matrix_t rTaskspace(info.inputDim, info.inputDim);
   loadData::loadEigenMatrix(taskFile, "R", rTaskspace);
+  if (spotKinovaModel_) {
+    matrix_t transform = matrix_t::Zero(info.inputDim, info.inputDim);
+    transform.topLeftCorner(totalContactDim, totalContactDim).setIdentity();
+    transform.block(totalContactDim, totalContactDim, totalContactDim, info.actuatedDofNum) = base2feetJac;
+    for (std::size_t arm = 0; arm < spotKinovaArmJoints.size(); ++arm) {
+      const auto& joint = model.joints[model.getJointId(spotKinovaArmJoints[arm])];
+      const auto row = 2 * totalContactDim + arm;
+      if (!std::isfinite(rTaskspace(row, row)) || rTaskspace(row, row) <= 0.0) {
+        throw std::invalid_argument("Spot+Kinova arm velocity weights in R must be positive");
+      }
+      transform(row, totalContactDim + joint.idx_v() - 6) = 1.0;
+    }
+    return transform.transpose() * rTaskspace * transform;
+  }
   matrix_t r = rTaskspace;
   // Joint velocities
   r.block(totalContactDim, totalContactDim, info.actuatedDofNum, info.actuatedDofNum) =

@@ -14,6 +14,9 @@
 #include <wolf_msgs/msg/postural.hpp>
 #include <wolf_msgs/msg/wrench.hpp>
 #include <wolf_msgs/srv/string.hpp>
+#include <wolf_msgs/msg/loco_manipulation_observation.hpp>
+#include <wolf_msgs/msg/loco_manipulation_policy.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
 #include "wolf_planner_interface/PlannerInterface.h"
 
 namespace wolf_planner {
@@ -24,7 +27,8 @@ class WolfPlannerRos {
   ~WolfPlannerRos();
   bool init();
  private:
-  void observationCallback(const wolf_msgs::msg::MpcObservation::ConstSharedPtr& message);
+  void observationCallback(const wolf_msgs::msg::MpcObservation& message);
+  void coupledObservationCallback(const wolf_msgs::msg::LocoManipulationObservation& message);
   void controllerStateCallback(const wolf_msgs::msg::ControllerState::ConstSharedPtr& message);
   void publishReferences(const ocs2::SystemObservation& observation);
   bool referenceConsumersReady() const;
@@ -42,6 +46,15 @@ class WolfPlannerRos {
   rclcpp::Publisher<wolf_msgs::msg::Postural>::SharedPtr posturalPublisher_;
   rclcpp::Publisher<wolf_msgs::msg::ContactForces>::SharedPtr contactPublisher_;
   rclcpp::Subscription<wolf_msgs::msg::MpcObservation>::SharedPtr observationSubscription_;
+  rclcpp::Subscription<wolf_msgs::msg::LocoManipulationObservation>::SharedPtr coupledObservationSubscription_;
+  rclcpp::Publisher<wolf_msgs::msg::LocoManipulationPolicy>::SharedPtr coupledPolicyPublisher_;
+  rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr coupledToolTarget_;
+  std_msgs::msg::Header coupledObservationHeader_;
+  ocs2::vector_t coupledMeasuredState_;
+  std::uint64_t coupledEpoch_{0};
+  std::uint64_t coupledSequence_{0};
+  std::int64_t activatedStampNs_{0};
+  bool coupledProfile_{false};
   rclcpp::Subscription<wolf_msgs::msg::ControllerState>::SharedPtr controllerStateSubscription_;
   rclcpp::Client<wolf_msgs::srv::String>::SharedPtr controlModeClient_;
   std::shared_ptr<rclcpp::AsyncParametersClient> parameterClient_;

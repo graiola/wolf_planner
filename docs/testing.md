@@ -35,6 +35,16 @@ cmake --build build/native-controller --parallel 1
 ctest --test-dir build/native-controller --output-on-failure
 ```
 
+Set `-DWOLF_PLANNER_TEST_SPOT_KINOVA_URDF=/path/to/spot_kinova.urdf` when
+configuring `build/model` to verify the installed Spot+Kinova model's
+coordinate lift, tool kinematics, momentum map and arm effort checks. To run
+the default and adaptive SQP model checks, place that generated physical
+URDF beside the three INFO files from `wolf_planner/config/robots/spot_kinova`
+in a directory named `spot_kinova`. Pass the directory to
+`build/model/wolf_planner_model_test`. The URDF export uses `arm_name:=kinova`,
+`floating_base_link:=false` and `gazebo:=false`. Its collision meshes must
+resolve through the installed description packages.
+
 Use the [receiver-only gate](../tests/ros2_controller/README.md) to isolate the
 controller's named-reference adoption and selective dropout without MPC.
 Run all native suites against the installed headers and libraries selected by

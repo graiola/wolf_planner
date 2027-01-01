@@ -1,0 +1,263 @@
+centroidalModelType             0      // 0: FullCentroidalDynamics, 1: Single Rigid Body Dynamics
+
+wolf_planner_interface
+{
+  verbose                               false  // show the loaded parameters
+}
+
+model_settings
+{
+  profile                        spot_kinova_v1
+  positionErrorGain             0.0
+  phaseTransitionStanceTime     0.1
+  verboseCppAd                  true
+  recompileLibrariesCppAd       false
+  modelFolderCppAd              /tmp/wolf_planner/spot_kinova
+  jointNames
+  {
+      [0] kinova_joint_1
+      [1] kinova_joint_2
+      [2] kinova_joint_3
+      [3] kinova_joint_4
+      [4] lf_haa_joint
+      [5] lf_hfe_joint
+      [6] lf_kfe_joint
+      [7] lh_haa_joint
+      [8] lh_hfe_joint
+      [9] lh_kfe_joint
+      [10] rf_haa_joint
+      [11] rf_hfe_joint
+      [12] rf_kfe_joint
+      [13] rh_haa_joint
+      [14] rh_hfe_joint
+      [15] rh_kfe_joint
+  }
+  contactNames3DoF
+  {
+      [0] lf_foot
+      [1] lh_foot
+      [2] rf_foot
+      [3] rh_foot
+  }
+}
+
+swing_trajectory_config
+{
+  liftOffVelocity               0.2
+  touchDownVelocity            -0.4
+  swingHeight                   0.06
+  swingTimeScale                0.15
+}
+
+; Multiple_Shooting SQP settings
+sqp
+{
+  nThreads                              3
+  dt                                    0.015
+  sqpIteration                          1
+  deltaTol                              1e-4
+  g_max                                 1e-2
+  g_min                                 1e-6
+  inequalityConstraintMu                0.1
+  inequalityConstraintDelta             5.0
+  projectStateInputEqualityConstraints  true
+  printSolverStatistics                 true
+  printSolverStatus                     false
+  printLinesearch                       false
+  useFeedbackPolicy                     false
+  integratorType                        RK2
+  threadPriority                        50
+}
+
+; Rollout settings
+rollout
+{
+  AbsTolODE                       1e-5
+  RelTolODE                       1e-3
+  timeStep                        0.015
+  integratorType                  ODE45
+  maxNumStepsPerSecond            10000
+  checkNumericalStability         false
+}
+
+mpc
+{
+  timeHorizon                     1.0  ; [s]
+  solutionTimeWindow              -1   ; maximum [s]
+  coldStart                       false
+
+  debugPrint                      false
+
+  mpcDesiredFrequency             100  ; [Hz]
+  mrtDesiredFrequency             1000 ; retained MPC setting; ROS 2 policy evaluation follows observations
+}
+
+initialState
+{
+   ;; Normalized Centroidal Momentum: [linear, angular] ;;
+   (0,0)  0.0     ; vcom_x
+   (1,0)  0.0     ; vcom_y
+   (2,0)  0.0     ; vcom_z
+   (3,0)  0.0     ; L_x / robotMass
+   (4,0)  0.0     ; L_y / robotMass
+   (5,0)  0.0     ; L_z / robotMass
+
+   ;; Base Pose: [position, orientation] ;;
+   (6,0)  0.0     ; p_base_x
+   (7,0)  0.0     ; p_base_y
+   (8,0)  0.53    ; p_base_z
+   (9,0)  0.0     ; theta_base_z
+   (10,0) 0.0     ; theta_base_y
+   (11,0) 0.0     ; theta_base_x
+
+   ;; Kinova arm joint positions
+   (12,0) 0.0   ; kinova_joint_1
+   (13,0) 3.4   ; kinova_joint_2
+   (14,0) 5.0   ; kinova_joint_3
+   (15,0) 3.14  ; kinova_joint_4
+
+   ;; Leg Joint Positions: [LF, LH, RF, RH] ;;
+   (16,0) 0.149719   ; lf_haa_joint
+   (17,0) 0.747586   ; lf_hfe_joint
+   (18,0) -1.35852530718    ; lf_kfe_joint
+   (19,0) 0.149567   ; lh_haa_joint
+   (20,0) 0.747238   ; lh_hfe_joint
+   (21,0) -1.35806530718    ; lh_kfe_joint
+   (22,0) -0.142184   ; rf_haa_joint
+   (23,0) 0.752278    ; rf_hfe_joint
+   (24,0) -1.36573530718     ; rf_kfe_joint
+   (25,0) -0.142058   ; rh_haa_joint
+   (26,0) 0.751895    ; rh_hfe_joint
+   (27,0) -1.36525530718     ; rh_kfe_joint
+}
+
+; standard state weight matrix
+Q
+{
+  scaling 1e+0
+
+  ;; Normalized Centroidal Momentum: [linear, angular] ;;
+  (0,0)   15.0     ; vcom_x
+  (1,1)   15.0     ; vcom_y
+  (2,2)   100.0    ; vcom_z
+  (3,3)   10.0     ; L_x / robotMass
+  (4,4)   30.0     ; L_y / robotMass
+  (5,5)   30.0     ; L_z / robotMass
+
+  ;; Base Pose: [position, orientation] ;;
+  (6,6)   1000.0   ; p_base_x
+  (7,7)   1000.0   ; p_base_y
+  (8,8)   1500.0   ; p_base_z
+  (9,9)   100.0    ; theta_base_z
+  (10,10) 300.0    ; theta_base_y
+  (11,11) 300.0    ; theta_base_x
+
+  ;; Kinova arm joint positions
+  (12,12) 5.0 ; kinova_joint_1
+  (13,13) 8.0 ; kinova_joint_2
+  (14,14) 8.0 ; kinova_joint_3
+  (15,15) 3.0 ; kinova_joint_4
+
+  ;; Leg Joint Positions: [LF, LH, RF, RH] ;;
+  (16,16) 5.0     ; lf_haa_joint
+  (17,17) 5.0     ; lf_hfe_joint
+  (18,18) 2.5     ; lf_kfe_joint
+  (19,19) 5.0     ; lh_haa_joint
+  (20,20) 5.0     ; lh_hfe_joint
+  (21,21) 2.5     ; lh_kfe_joint
+  (22,22) 5.0     ; rf_haa_joint
+  (23,23) 5.0     ; rf_hfe_joint
+  (24,24) 2.5     ; rf_kfe_joint
+  (25,25) 5.0     ; rh_haa_joint
+  (26,26) 5.0     ; rh_hfe_joint
+  (27,27) 2.5     ; rh_kfe_joint
+}
+
+; control weight matrix
+R
+{
+  scaling 1e-3
+
+  ;; Feet Contact Forces: [LF, LH, RF, RH] ;;
+  (0,0)   1.0       ; left_front_force
+  (1,1)   1.0       ; left_front_force
+  (2,2)   1.0       ; left_front_force
+  (3,3)   1.0       ; left_hind_force
+  (4,4)   1.0       ; left_hind_force
+  (5,5)   1.0       ; left_hind_force
+  (6,6)   1.0       ; right_front_force
+  (7,7)   1.0       ; right_front_force
+  (8,8)   1.0       ; right_front_force
+  (9,9)   1.0       ; right_hind_force
+  (10,10) 1.0       ; right_hind_force
+  (11,11) 1.0       ; right_hind_force
+
+  ;; foot velocity relative to base: [LF, LH, RF, RH] (uses the Jacobian at nominal configuration) ;;
+  (12,12) 5000.0    ; x
+  (13,13) 5000.0    ; y
+  (14,14) 5000.0    ; z
+  (15,15) 5000.0    ; x
+  (16,16) 5000.0    ; y
+  (17,17) 5000.0    ; z
+  (18,18) 5000.0    ; x
+  (19,19) 5000.0    ; y
+  (20,20) 5000.0    ; z
+  (21,21) 5000.0    ; x
+  (22,22) 5000.0    ; y
+  (23,23) 5000.0    ; z
+
+  ;; Kinova joint velocities
+  (24,24) 500.0 ; kinova_joint_1
+  (25,25) 500.0 ; kinova_joint_2
+  (26,26) 500.0 ; kinova_joint_3
+  (27,27) 500.0 ; kinova_joint_4
+}
+
+spot_kinova
+{
+  toolPositionWeight  150.0
+}
+
+frictionConeSoftConstraint
+{
+  frictionCoefficient    0.3
+
+  ; relaxed log barrier parameters
+  mu                     0.1
+  delta                  5.0
+}
+
+selfCollision
+{
+  ; Self Collision raw object pairs
+  collisionObjectPairs
+  {
+  }
+
+  ; Self Collision pairs
+  collisionLinkPairs
+  {
+    [0] "lf_lowerleg, rf_lowerleg"
+    [1] "lh_lowerleg, rh_lowerleg"
+    [2] "lf_lowerleg, lh_lowerleg"
+    [3] "rf_lowerleg, rh_lowerleg"
+    [4] "lf_foot, rf_foot"
+    [5] "lh_foot, rh_foot"
+    [6] "lf_foot, lh_foot"
+    [7] "rf_foot, rh_foot"
+    [8] "kinova_link_3, base_link"
+    [9] "kinova_link_4, base_link"
+    [10] "kinova_link_finger_1, base_link"
+    [11] "kinova_link_finger_2, base_link"
+    [12] "kinova_link_3, lf_upperleg"
+    [13] "kinova_link_3, rf_upperleg"
+    [14] "kinova_link_4, lf_upperleg"
+    [15] "kinova_link_4, rf_upperleg"
+  }
+
+  minimumDistance  0.05
+
+  ; relaxed log barrier parameters
+  mu      1e-2
+  delta   1e-3
+}

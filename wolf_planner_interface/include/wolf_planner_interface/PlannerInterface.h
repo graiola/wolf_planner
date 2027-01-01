@@ -94,6 +94,12 @@ class PlannerInterface {
   double timeOffset_ = 0;
   double lastObservationTime_ = 0;
   bool activePolicy_ = false;
+  bool coupledPolicyValidated_ = false;
+  bool profileMpcTiming_ = false;
+  std::vector<double> mpcUpdateDurations_;
+  std::size_t mpcUpdateCount_ = 0;
+  std::size_t mpcDeadlineMisses_ = 0;
+  double mpcMaximumUpdateMs_ = 0.0;
   bool evaluatedPolicy_ = false;
 };
 }  // namespace wolf_planner
