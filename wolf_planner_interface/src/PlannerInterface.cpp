@@ -145,6 +145,9 @@ void PlannerInterface::starting(const SystemObservation& observation) {
   lastObservationTime_ = 0.0; activePolicy_ = false; evaluatedPolicy_ = false; failed_ = false;
   coupledPolicy_.reset();
   coupledPoliciesAccepted_ = coupledPoliciesRejected_ = 0;
+  if (leggedInterface_->usesSpotKinovaModel() && !leggedInterface_->holdMeasuredToolPosition(initial.state)) {
+    throw std::invalid_argument("Cannot hold the measured tool position at coupled MPC startup");
+  }
   mpcMrtInterface_->reset();
   mpcMrtInterface_->resetMpcNode(TargetTrajectories({initial.time}, {initial.state}, {initial.input}));
   commands_->reset(initial);
