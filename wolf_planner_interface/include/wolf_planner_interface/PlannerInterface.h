@@ -73,6 +73,7 @@ class PlannerInterface {
   void setupPinocchioKinematics();
   void runMpc();
   void shutdownWorker();
+  void reportMpcTiming();
   PolicyStatus fail(const std::string& reason);
   std::string worldFrame_;
   std::shared_ptr<CentroidalModelPinocchioMapping> pinocchioMapping_;
@@ -101,10 +102,19 @@ class PlannerInterface {
   std::size_t coupledPoliciesAccepted_ = 0;
   std::size_t coupledPoliciesRejected_ = 0;
   bool profileMpcTiming_ = false;
-  std::vector<double> mpcUpdateDurations_;
+  using TimingClock = std::chrono::steady_clock;
+  struct MpcTimingSample {
+    TimingClock::time_point started;
+    TimingClock::time_point finished;
+  };
+  std::vector<MpcTimingSample> mpcTimingSamples_;
+  std::string mpcTimingTracePath_;
+  std::size_t mpcTimingSession_ = 0;
   std::size_t mpcUpdateCount_ = 0;
   std::size_t mpcDeadlineMisses_ = 0;
   double mpcMaximumUpdateMs_ = 0.0;
+  double mpcMaximumStartIntervalMs_ = 0.0;
+  TimingClock::time_point mpcPreviousStart_;
   bool evaluatedPolicy_ = false;
 };
 }  // namespace wolf_planner

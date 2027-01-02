@@ -124,8 +124,14 @@ the sampled policy against the physical arm bounds and inverse-dynamics
 effort. A rejected horizon can only reuse the previous validated policy,
 within both its usable horizon and a 100 ms age bound. WBID evaluates
 collision safety with the physical meshes.
-`WOLF_MPC_PROFILE_TIMING=1` records median, p95, p99, maximum wall time and
-missed update periods.
+`WOLF_MPC_PROFILE_TIMING=1` reports the wall time of MPC worker updates
+against the configured period and the intervals between update starts.
+Set `WOLF_MPC_TIMING_TRACE` to an output CSV path to retain each measured
+update's Linux monotonic start, finish and deadline in nanoseconds.
+The planner writes the trace on stop and keeps at most 8,192 samples per
+session. The log reports both the total and measured counts. A test that
+deliberately suspends the planner can correlate the exported timestamps
+with the outage while retaining every measured overrun.
 
 ## Vision60 and Tactix
 

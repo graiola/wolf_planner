@@ -20,10 +20,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <set>
 #include <stdexcept>
 
 namespace wolf_planner {
+namespace {
+constexpr std::size_t mpcTimingSampleLimit = 8192;
+using Milliseconds = std::chrono::duration<double, std::milli>;
+}
 PlannerInterface::~PlannerInterface() { shutdownWorker(); }
 
 bool PlannerInterface::setup(const rclcpp::Node::SharedPtr& node, const std::string& taskFile,
@@ -96,7 +101,10 @@ void PlannerInterface::setupMrt() {
   if (!std::isfinite(frequency) || frequency <= 0) throw std::invalid_argument("mpcDesiredFrequency must be positive");
   const auto* timing = std::getenv("WOLF_MPC_PROFILE_TIMING");
   profileMpcTiming_ = timing && std::string(timing) == "1";
-  if (profileMpcTiming_) mpcUpdateDurations_.reserve(8192);
+  if (profileMpcTiming_) {
+    mpcTimingSamples_.reserve(mpcTimingSampleLimit);
+    if (const auto* path = std::getenv("WOLF_MPC_TIMING_TRACE")) mpcTimingTracePath_ = path;
+  }
   mpcMrtInterface_ = std::make_shared<MPC_MRT_Interface>(*mpc_);
   mpcMrtInterface_->initRollout(&leggedInterface_->getRollout());
   threadRunning_ = true;
@@ -107,7 +115,8 @@ void PlannerInterface::setupMrt() {
 }
 
 void PlannerInterface::runMpc() {
-  const std::chrono::duration<double> period(1.0 / leggedInterface_->mpcSettings().mpcDesiredFrequency_);
+  const auto period = std::chrono::duration_cast<TimingClock::duration>(
+      std::chrono::duration<double>(1.0 / leggedInterface_->mpcSettings().mpcDesiredFrequency_));
   std::unique_lock<std::mutex> lock(workerMutex_);
   while (threadRunning_) {
     workerCondition_.wait(lock, [this] { return !threadRunning_ || plannerRunning_; });
@@ -118,12 +127,15 @@ void PlannerInterface::runMpc() {
       // Only this worker advances the MPC. Reset/stop take the same lock.
       mpcMrtInterface_->advanceMpc();
       if (profileMpcTiming_) {
-        const auto finished = std::chrono::steady_clock::now();
-        const double elapsedMs = std::chrono::duration<double, std::milli>(finished - started).count();
+        const auto finished = TimingClock::now();
+        if (mpcUpdateCount_ != 0) {
+          mpcMaximumStartIntervalMs_ = std::max(mpcMaximumStartIntervalMs_, Milliseconds(started - mpcPreviousStart_).count());
+        }
+        mpcPreviousStart_ = started;
         ++mpcUpdateCount_;
         mpcDeadlineMisses_ += finished > next;
-        mpcMaximumUpdateMs_ = std::max(mpcMaximumUpdateMs_, elapsedMs);
-        if (mpcUpdateDurations_.size() < mpcUpdateDurations_.capacity()) mpcUpdateDurations_.push_back(elapsedMs);
+        mpcMaximumUpdateMs_ = std::max(mpcMaximumUpdateMs_, Milliseconds(finished - started).count());
+        if (mpcTimingSamples_.size() < mpcTimingSampleLimit) mpcTimingSamples_.push_back({started, finished});
       }
     } catch (const std::exception& error) {
       RCLCPP_ERROR(nodeHandle_->get_logger(), "MPC solve failed: %s", error.what());
@@ -169,20 +181,59 @@ void PlannerInterface::stopping() {
                 coupledPoliciesAccepted_, coupledPoliciesRejected_);
     coupledPoliciesAccepted_ = coupledPoliciesRejected_ = 0;
   }
-  if (!mpcUpdateDurations_.empty()) {
-    std::sort(mpcUpdateDurations_.begin(), mpcUpdateDurations_.end());
-    const auto percentile = [this](double fraction) {
-      return mpcUpdateDurations_[static_cast<std::size_t>(std::ceil(fraction * mpcUpdateDurations_.size())) - 1];
-    };
-    RCLCPP_INFO(nodeHandle_->get_logger(),
-        "WOLF_MPC_TIMING updates=%zu measured=%zu misses=%zu p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f",
-        mpcUpdateCount_, mpcUpdateDurations_.size(), mpcDeadlineMisses_, percentile(0.50), percentile(0.95),
-        percentile(0.99), mpcMaximumUpdateMs_);
-    mpcUpdateDurations_.clear();
-    mpcUpdateCount_ = 0;
-    mpcDeadlineMisses_ = 0;
-    mpcMaximumUpdateMs_ = 0.0;
+  reportMpcTiming();
+}
+
+void PlannerInterface::reportMpcTiming() {
+  if (mpcTimingSamples_.empty()) return;
+  const auto period = std::chrono::duration_cast<TimingClock::duration>(
+      std::chrono::duration<double>(1.0 / leggedInterface_->mpcSettings().mpcDesiredFrequency_));
+  std::vector<double> durations, startIntervals;
+  durations.reserve(mpcTimingSamples_.size());
+  startIntervals.reserve(mpcTimingSamples_.size() - 1);
+  for (std::size_t i = 0; i < mpcTimingSamples_.size(); ++i) {
+    const auto& sample = mpcTimingSamples_[i];
+    durations.push_back(Milliseconds(sample.finished - sample.started).count());
+    if (i > 0) {
+      startIntervals.push_back(Milliseconds(sample.started - mpcTimingSamples_[i - 1].started).count());
+    }
   }
+  std::sort(durations.begin(), durations.end());
+  std::sort(startIntervals.begin(), startIntervals.end());
+  const auto percentile = [](const std::vector<double>& values, double fraction) {
+    if (values.empty()) return 0.0;
+    return values[static_cast<std::size_t>(std::ceil(fraction * values.size())) - 1];
+  };
+  RCLCPP_INFO(nodeHandle_->get_logger(),
+      "WOLF_MPC_TIMING updates=%zu measured=%zu misses=%zu p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f "
+      "budget_ms=%.3f start_intervals_measured=%zu start_p50_ms=%.3f start_p95_ms=%.3f start_p99_ms=%.3f start_max_ms=%.3f",
+      mpcUpdateCount_, durations.size(), mpcDeadlineMisses_, percentile(durations, 0.50),
+      percentile(durations, 0.95), percentile(durations, 0.99), mpcMaximumUpdateMs_, Milliseconds(period).count(),
+      startIntervals.size(), percentile(startIntervals, 0.50), percentile(startIntervals, 0.95),
+      percentile(startIntervals, 0.99), mpcMaximumStartIntervalMs_);
+
+  if (!mpcTimingTracePath_.empty()) {
+    ++mpcTimingSession_;
+    std::ofstream trace(mpcTimingTracePath_, mpcTimingSession_ == 1 ? std::ios::trunc : std::ios::app);
+    if (mpcTimingSession_ == 1) trace << "session,update,start_ns,finish_ns,deadline_ns\n";
+    const auto nanoseconds = [](auto time) {
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+    };
+    for (std::size_t i = 0; i < mpcTimingSamples_.size(); ++i) {
+      const auto& sample = mpcTimingSamples_[i];
+      trace << mpcTimingSession_ << ',' << i + 1 << ',' << nanoseconds(sample.started) << ','
+            << nanoseconds(sample.finished) << ',' << nanoseconds(sample.started + period) << '\n';
+    }
+    trace.close();
+    if (!trace) {
+      RCLCPP_ERROR(nodeHandle_->get_logger(), "Could not write MPC timing trace to %s", mpcTimingTracePath_.c_str());
+    }
+  }
+  mpcTimingSamples_.clear();
+  mpcUpdateCount_ = 0;
+  mpcDeadlineMisses_ = 0;
+  mpcMaximumUpdateMs_ = 0.0;
+  mpcMaximumStartIntervalMs_ = 0.0;
 }
 
 void PlannerInterface::clearFailure() {
